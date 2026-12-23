@@ -1,0 +1,125 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: 'stable'
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  build-android:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: 'stable'
+          cache: true
+      - run: flutter pub get
+      - run: flutter build apk --release --split-per-abi
+      - run: flutter build apk --release
+      - name: Stage Android release APKs
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          mkdir -p release-android
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release-android/LanTV-${VERSION}-android-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "release-android/LanTV-${VERSION}-android-armeabi-v7a.apk"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "release-android/LanTV-${VERSION}-android-x86_64.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "release-android/LanTV-${VERSION}-android-universal.apk"
+          ls -lh release-android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lantv-android-apks
+          path: release-android/*.apk
+
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: 'stable'
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Package Windows release ZIP
+        shell: pwsh
+        run: |
+          $ver = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
+          New-Item -ItemType Directory -Force -Path release-windows | Out-Null
+          $zipPath = "release-windows\LanTV-$ver-windows-x64.zip"
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath $zipPath -Force
+          Get-Item $zipPath | Select-Object Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lantv-windows-x64
+          path: release-windows/*.zip
+
+  release:
+    needs: [build-android, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: List release assets
+        run: ls -lh release-assets
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-assets/* \
+            --repo "${{ github.repository }}" \
+            --title "LanTV $GITHUB_REF_NAME" \
+            --notes "$(cat <<'EOF'
+          ## LanTV 跨平台局域网 IPTV 播放器
+
+          首发内置 **北京联通（Beijing Unicom）** 适配层，支持 `rtp2httpd` / `udpxy` / `msd_lite` 转发源、SQLite 流式 XMLTV EPG 与 7 天时移回看，同时适配 **Windows** 与 **Android（手机 / 平板 / Android TV 遥控器）**。
+
+          ### 下载说明
+
+          - **Android（手机 / 平板 / Android TV）**
+            - `LanTV-*-android-arm64-v8a.apk`：**推荐**，绝大多数现代手机、平板与电视盒子
+            - `LanTV-*-android-armeabi-v7a.apk`：较老的 32 位 Android 设备 / 电视盒子
+            - `LanTV-*-android-x86_64.apk`：模拟器或 x86 设备
+            - `LanTV-*-android-universal.apk`：通用兜底包（包含全部架构）
+          - **Windows（64 位桌面端）**
+            - `LanTV-*-windows-x64.zip`：解压后直接运行 `lan_iptv_player.exe`
+
+          ### 快速上手（北京联通 + rtp2httpd）
+
+          1. 打开 LanTV → 点击「配置北京联通 / 局域网订阅」。
+          2. 选择预设模板（局域网 `rtp2httpd` `/playlist.m3u` 或公开列表 `iptv.local` 自动重写），填入转发网关地址并测试连通性。
+          3. 如回看时间相差 8 小时，在订阅编辑弹窗中切换「回看时间时区」（`UTC+8` / `UTC`）或调整偏移（`-8h / 0h / +8h`）。
+          EOF
+          )"

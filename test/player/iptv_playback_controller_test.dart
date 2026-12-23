@@ -1,0 +1,167 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lan_iptv_player/core/models/app_settings.dart';
+import 'package:lan_iptv_player/core/models/channel.dart';
+import 'package:lan_iptv_player/core/models/epg_program.dart';
+import 'package:lan_iptv_player/core/models/playback_state.dart';
+import 'package:lan_iptv_player/core/models/relay_config.dart';
+import 'package:lan_iptv_player/core/models/subscription.dart';
+import 'package:lan_iptv_player/core/player/iptv_playback_controller.dart';
+import 'package:lan_iptv_player/core/player/player_engine.dart';
+
+class FakePlayerEngine implements PlayerEngine {
+  final StreamController<EngineState> _ctrl = StreamController.broadcast();
+  EngineState _state = const EngineState();
+
+  final List<String> openedUrls = [];
+  final List<PlaybackMode> openedModes = [];
+  final List<Duration> nativeSeeks = [];
+
+  @override
+  Stream<EngineState> get stateStream => _ctrl.stream;
+
+  @override
+  EngineState get currentState => _state;
+
+  void emitState(EngineState next) {
+    _state = next;
+    _ctrl.add(next);
+  }
+
+  @override
+  Future<void> openStream({
+    required String url,
+    Map<String, String> headers = const {},
+    required PlaybackMode mode,
+    required AppSettings settings,
+  }) async {
+    openedUrls.add(url);
+    openedModes.add(mode);
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    nativeSeeks.add(position);
+  }
+
+  @override
+  Future<void> applySettings(AppSettings settings, {PlaybackMode mode = PlaybackMode.live}) async {}
+
+  @override
+  Widget buildVideoView({required AspectRatioMode aspectRatioMode}) => const SizedBox.shrink();
+
+  @override
+  Future<void> dispose() => _ctrl.close();
+
+  @override
+  Future<void> pause() async {}
+
+  @override
+  Future<void> play() async {}
+
+  @override
+  Future<void> setAudioTrack(String trackId) async {}
+
+  @override
+  Future<void> setVolume(double volume) async {}
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> togglePlayPause() async {}
+}
+
+void main() {
+  const sub = Subscription(
+    id: 1,
+    name: '北京联通',
+    url: 'http://192.168.1.1:5140/playlist.m3u',
+    regionId: 'beijing_unicom',
+    relayConfig: RelayConfig(
+      relayType: RelayType.rtp2httpd,
+      baseUrl: 'http://192.168.1.1:5140',
+      timezoneMode: CatchupTimezoneMode.utcPlus8,
+    ),
+  );
+
+  const channel = Channel(
+    id: 10,
+    subscriptionId: 1,
+    channelNumber: 1,
+    name: 'CCTV-1',
+    sources: [
+      ChannelSource(url: 'http://iptv.local:8080/rtp/239.3.1.1:8000', label: '主线'),
+      ChannelSource(url: 'http://iptv.local:8080/rtp/239.3.1.11:8000', label: '备线'),
+    ],
+    catchupMode: 'default',
+    catchupSource:
+        r'http://iptv.local:8080/rtsp/10.200.1.10/TVOD/1.smil?playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}',
+  );
+
+  final prog = EpgProgram(
+    subscriptionId: 1,
+    epgChannelId: 'CCTV1',
+    title: '新闻联播',
+    startUtc: DateTime.utc(2026, 12, 22, 11, 0, 0), // 19:00 BJT
+    endUtc: DateTime.utc(2026, 12, 22, 11, 30, 0), // 19:30 BJT
+  );
+
+  test('live play, failover, catchup playseek reload, and return to live', () async {
+    final engine = FakePlayerEngine();
+    final ctrl = IptvPlaybackController(engine: engine, enableWakelock: false);
+    addTearDown(() async {
+      ctrl.dispose();
+      await engine.dispose();
+    });
+
+    await ctrl.playLive(subscription: sub, channel: channel);
+    expect(ctrl.mode, PlaybackMode.live);
+    expect(engine.openedUrls.last, 'http://192.168.1.1:5140/rtp/239.3.1.1:8000');
+
+    final failedOver = await ctrl.failoverToNextSource();
+    expect(failedOver, isTrue);
+    expect(ctrl.activeSourceIndex, 1);
+    expect(engine.openedUrls.last, 'http://192.168.1.1:5140/rtp/239.3.1.11:8000');
+
+    await ctrl.playCatchup(subscription: sub, channel: channel, program: prog);
+    expect(ctrl.mode, PlaybackMode.catchup);
+    expect(
+      engine.openedUrls.last,
+      'http://192.168.1.1:5140/rtsp/10.200.1.10/TVOD/1.smil?playseek=20261222190000-20261222193000',
+    );
+
+    // Non-HLS MPEG-TS catchup seek reloads with shifted playseek window
+    await ctrl.seekCatchup(const Duration(minutes: 10));
+    expect(
+      engine.openedUrls.last,
+      'http://192.168.1.1:5140/rtsp/10.200.1.10/TVOD/1.smil?playseek=20261222191000-20261222193000',
+    );
+    expect(ctrl.catchupTimelinePosition, const Duration(minutes: 10));
+
+    await ctrl.returnToLive();
+    expect(ctrl.mode, PlaybackMode.live);
+    expect(engine.openedUrls.last, 'http://192.168.1.1:5140/rtp/239.3.1.11:8000');
+  });
+
+  test('uses native engine seek for seekable HLS catchup streams', () async {
+    final engine = FakePlayerEngine();
+    final ctrl = IptvPlaybackController(engine: engine, enableWakelock: false);
+    addTearDown(() async {
+      ctrl.dispose();
+      await engine.dispose();
+    });
+
+    final hlsChannel = channel.copyWith(
+      catchupSource: 'http://192.168.1.1:5140/http/10.0.0.1/index.m3u8?playseek={utc:YmdHMS}-{utcend:YmdHMS}',
+    );
+    await ctrl.playCatchup(subscription: sub, channel: hlsChannel, program: prog);
+    engine.emitState(const EngineState(duration: Duration(minutes: 30)));
+    await Future<void>.delayed(Duration.zero);
+
+    await ctrl.seekCatchup(const Duration(minutes: 5));
+    expect(engine.nativeSeeks, [const Duration(minutes: 5)]);
+  });
+}

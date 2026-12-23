@@ -1,0 +1,33 @@
+name: lan_iptv_player
+description: "Cross-platform LAN IPTV player for Windows and Android/Android TV with Beijing Unicom and rtp2httpd catchup support."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_android_video: ^1.3.8
+  media_kit_libs_windows_video: ^1.0.11
+  sqflite_common_ffi: ^2.4.8
+  xml: ^7.2.0
+  http: ^1.7.0
+  path: ^1.9.1
+  path_provider: ^2.1.7
+  shared_preferences: ^2.5.6
+  wakelock_plus: ^1.8.2
+  provider: ^6.1.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

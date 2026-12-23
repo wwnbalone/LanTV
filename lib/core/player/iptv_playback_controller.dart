@@ -1,0 +1,332 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import '../models/app_settings.dart';
+import '../models/channel.dart';
+import '../models/epg_program.dart';
+import '../models/playback_state.dart';
+import '../models/subscription.dart';
+import '../regions/region_registry.dart';
+import 'player_engine.dart';
+
+/// High-level IPTV playback state machine handling live zapping, multi-line
+/// source switching, catchup playseek resolution, wall-clock seeking for
+/// non-seekable RTSP-over-HTTP MPEG-TS streams, and returning to live.
+class IptvPlaybackController extends ChangeNotifier {
+  IptvPlaybackController({
+    required this.engine,
+    this.enableWakelock = true,
+  }) {
+    _sub = engine.stateStream.listen((state) {
+      _engineState = state;
+      notifyListeners();
+    });
+  }
+
+  final PlayerEngine engine;
+  final bool enableWakelock;
+  StreamSubscription<EngineState>? _sub;
+
+  EngineState _engineState = const EngineState();
+  Subscription? _subscription;
+  Channel? _currentChannel;
+  int _activeSourceIndex = 0;
+  PlaybackMode _mode = PlaybackMode.live;
+  EpgProgram? _catchupProgram;
+  DateTime? _catchupWindowStartUtc;
+  String _activeResolvedUrl = '';
+  AspectRatioMode _aspectRatioMode = AspectRatioMode.fit;
+  AppSettings _settings = const AppSettings();
+  bool _showDiagnostics = false;
+  bool _isDemoPlayback = false;
+  String _statusNotice = '';
+  bool _disposed = false;
+
+  EngineState get engineState => _engineState;
+  Subscription? get subscription => _subscription;
+  Channel? get currentChannel => _currentChannel;
+  int get activeSourceIndex => _activeSourceIndex;
+  PlaybackMode get mode => _mode;
+  EpgProgram? get catchupProgram => _catchupProgram;
+  DateTime? get catchupWindowStartUtc => _catchupWindowStartUtc;
+  String get activeResolvedUrl => _activeResolvedUrl;
+  AspectRatioMode get aspectRatioMode => _aspectRatioMode;
+  AppSettings get settings => _settings;
+  bool get showDiagnostics => _showDiagnostics;
+  bool get isDemoPlayback => _isDemoPlayback;
+  String get statusNotice => _statusNotice;
+
+  ChannelSource? get activeSource {
+    final ch = _currentChannel;
+    if (ch == null || ch.sources.isEmpty) return null;
+    final idx = _activeSourceIndex.clamp(0, ch.sources.length - 1);
+    return ch.sources[idx];
+  }
+
+  /// Total duration of the current catchup program (or engine duration if VOD/HLS).
+  Duration get catchupTotalDuration {
+    if (_mode == PlaybackMode.catchup && _catchupProgram != null) {
+      return _catchupProgram!.duration;
+    }
+    return _engineState.duration;
+  }
+
+  /// Elapsed position inside the catchup program timeline, combining
+  /// `catchupWindowStartUtc` (for MPEG-TS `playseek` reloads) and `engine.position`.
+  Duration get catchupTimelinePosition {
+    if (_mode != PlaybackMode.catchup || _catchupProgram == null) {
+      return _engineState.position;
+    }
+    final windowStart = _catchupWindowStartUtc ?? _catchupProgram!.startUtc;
+    final baseOffset = windowStart.difference(_catchupProgram!.startUtc);
+    final total = _catchupProgram!.duration;
+    final combined = baseOffset + _engineState.position;
+    if (combined.isNegative) return Duration.zero;
+    if (total > Duration.zero && combined > total) return total;
+    return combined;
+  }
+
+  /// True when the active catchup stream supports native player seeking (e.g. HLS).
+  bool get isNativeSeekable {
+    final lower = _activeResolvedUrl.toLowerCase();
+    return lower.contains('.m3u8') && _engineState.duration > Duration.zero;
+  }
+
+  void updateSettings(AppSettings settings) {
+    _settings = settings;
+    engine.applySettings(settings, mode: _mode);
+    notifyListeners();
+  }
+
+  void toggleDiagnostics() {
+    _showDiagnostics = !_showDiagnostics;
+    notifyListeners();
+  }
+
+  void cycleAspectRatio() {
+    final values = AspectRatioMode.values;
+    final nextIdx = (values.indexOf(_aspectRatioMode) + 1) % values.length;
+    _aspectRatioMode = values[nextIdx];
+    notifyListeners();
+  }
+
+  void cycleDeinterlace() {
+    final values = DeinterlaceMode.values;
+    final nextIdx =
+        (values.indexOf(_settings.deinterlaceMode) + 1) % values.length;
+    _settings = _settings.copyWith(deinterlaceMode: values[nextIdx]);
+    engine.applySettings(_settings, mode: _mode);
+    notifyListeners();
+  }
+
+  Future<void> playLive({
+    required Subscription subscription,
+    required Channel channel,
+    int? sourceIndex,
+  }) async {
+    _subscription = subscription;
+    _currentChannel = channel;
+    _mode = PlaybackMode.live;
+    _catchupProgram = null;
+    _catchupWindowStartUtc = null;
+    _isDemoPlayback = subscription.isDemo;
+
+    if (channel.sources.isEmpty) {
+      _activeResolvedUrl = '';
+      _statusNotice = '该频道没有可用播放线路';
+      notifyListeners();
+      return;
+    }
+
+    _activeSourceIndex =
+        (sourceIndex ?? channel.preferredSourceIndex).clamp(0, channel.sources.length - 1);
+    final src = channel.sources[_activeSourceIndex];
+    final adapter = RegionRegistry.byId(subscription.regionId);
+    final resolvedUrl = adapter.rewriteLiveUrl(src.url, subscription.relayConfig);
+    final headers = adapter.buildPlaybackHeaders(
+      relay: subscription.relayConfig,
+      subscriptionUserAgent: subscription.userAgent,
+      sourceHeaders: src.headers,
+      isCatchup: false,
+    );
+
+    _activeResolvedUrl = resolvedUrl;
+    _statusNotice = subscription.isDemo ? '演示模式 · 实际请求地址已生成（离线未连接转发网关）' : '';
+    notifyListeners();
+
+    await _enableScreenWake(true);
+    if (!subscription.isDemo) {
+      await engine.openStream(
+        url: resolvedUrl,
+        headers: headers,
+        mode: PlaybackMode.live,
+        settings: _settings,
+      );
+    }
+  }
+
+  /// Switches to another source line of the current channel (supports manual & failover).
+  Future<void> switchSource(int index) async {
+    final sub = _subscription;
+    final ch = _currentChannel;
+    if (sub == null || ch == null || ch.sources.isEmpty) return;
+    final safeIdx = index.clamp(0, ch.sources.length - 1);
+    if (_mode == PlaybackMode.catchup && _catchupProgram != null) {
+      _activeSourceIndex = safeIdx;
+      await playCatchup(
+        subscription: sub,
+        channel: ch,
+        program: _catchupProgram!,
+        startOverrideUtc: _catchupWindowStartUtc,
+      );
+      return;
+    }
+    await playLive(subscription: sub, channel: ch, sourceIndex: safeIdx);
+  }
+
+  /// Switches to the next available source line when playback fails.
+  Future<bool> failoverToNextSource() async {
+    final ch = _currentChannel;
+    if (ch == null || ch.sources.length <= 1) return false;
+    final nextIdx = (_activeSourceIndex + 1) % ch.sources.length;
+    await switchSource(nextIdx);
+    return true;
+  }
+
+  /// Starts catchup/replay playback for [program] on [channel].
+  Future<void> playCatchup({
+    required Subscription subscription,
+    required Channel channel,
+    required EpgProgram program,
+    DateTime? startOverrideUtc,
+  }) async {
+    _subscription = subscription;
+    _currentChannel = channel;
+    _mode = PlaybackMode.catchup;
+    _catchupProgram = program;
+    _isDemoPlayback = subscription.isDemo;
+
+    final startUtc = (startOverrideUtc ?? program.startUtc).toUtc();
+    final endUtc = program.endUtc.toUtc();
+    _catchupWindowStartUtc = startUtc;
+
+    if (channel.sources.isEmpty) {
+      _activeResolvedUrl = '';
+      _statusNotice = '该频道没有可用回看源';
+      notifyListeners();
+      return;
+    }
+
+    _activeSourceIndex = _activeSourceIndex.clamp(0, channel.sources.length - 1);
+    final src = channel.sources[_activeSourceIndex];
+    final adapter = RegionRegistry.byId(subscription.regionId);
+    final resolvedUrl = adapter.resolveCatchupUrl(
+      channel: channel,
+      source: src,
+      startUtc: startUtc,
+      endUtc: endUtc,
+      relay: subscription.relayConfig,
+    );
+    final headers = adapter.buildPlaybackHeaders(
+      relay: subscription.relayConfig,
+      subscriptionUserAgent: subscription.userAgent,
+      sourceHeaders: src.headers,
+      isCatchup: true,
+    );
+
+    _activeResolvedUrl = resolvedUrl;
+    _statusNotice = subscription.isDemo ? '演示模式 · 回看地址已按北京联通规则生成' : '';
+    notifyListeners();
+
+    await _enableScreenWake(true);
+    if (!subscription.isDemo) {
+      await engine.openStream(
+        url: resolvedUrl,
+        headers: headers,
+        mode: PlaybackMode.catchup,
+        settings: _settings,
+      );
+    }
+  }
+
+  /// Seeks inside the active catchup program.
+  ///
+  /// Uses native `engine.seek()` for seekable HLS streams; for typical rtp2httpd
+  /// RTSP-over-HTTP MPEG-TS streams, recomputes a fresh `playseek` window starting
+  /// at `program.startUtc + targetOffset` and re-opens the stream.
+  Future<void> seekCatchup(Duration targetOffset) async {
+    if (_mode != PlaybackMode.catchup || _catchupProgram == null) return;
+    final sub = _subscription;
+    final ch = _currentChannel;
+    if (sub == null || ch == null) return;
+
+    final total = _catchupProgram!.duration;
+    var clamped = targetOffset;
+    if (clamped.isNegative) clamped = Duration.zero;
+    if (total > Duration.zero && clamped > total - const Duration(seconds: 5)) {
+      clamped = total - const Duration(seconds: 5);
+      if (clamped.isNegative) clamped = Duration.zero;
+    }
+
+    if (isNativeSeekable && !sub.isDemo) {
+      await engine.seek(clamped);
+      return;
+    }
+
+    final newStartUtc = _catchupProgram!.startUtc.toUtc().add(clamped);
+    await playCatchup(
+      subscription: sub,
+      channel: ch,
+      program: _catchupProgram!,
+      startOverrideUtc: newStartUtc,
+    );
+  }
+
+  /// Returns from catchup playback back to the live stream of the current channel.
+  Future<void> returnToLive() async {
+    final sub = _subscription;
+    final ch = _currentChannel;
+    if (sub == null || ch == null) return;
+    await playLive(
+      subscription: sub,
+      channel: ch,
+      sourceIndex: _activeSourceIndex,
+    );
+  }
+
+  Future<void> togglePlayPause() => engine.togglePlayPause();
+  Future<void> setVolume(double volume) => engine.setVolume(volume);
+  Future<void> setAudioTrack(String trackId) => engine.setAudioTrack(trackId);
+
+  Future<void> stop() async {
+    await _enableScreenWake(false);
+    await engine.stop();
+  }
+
+  Widget buildVideoView() =>
+      engine.buildVideoView(aspectRatioMode: _aspectRatioMode);
+
+  Future<void> _enableScreenWake(bool enabled) async {
+    if (!enableWakelock) return;
+    try {
+      await WakelockPlus.toggle(enable: enabled);
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _sub?.cancel();
+    if (enableWakelock) {
+      WakelockPlus.disable().catchError((_) {});
+    }
+    super.dispose();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+}
