@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/models/playback_state.dart';
 import '../../core/player/iptv_playback_controller.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';

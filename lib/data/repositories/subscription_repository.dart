@@ -82,12 +82,15 @@ class SubscriptionRepository {
       }
     }
 
-    if (parsed == null) {
+    final ParsedPlaylist resolved;
+    if (parsed != null) {
+      resolved = parsed;
+    } else {
       final rawContent = await probeService.fetchPlaylistContent(
         urlTrimmed,
         userAgent: subscription.userAgent,
       );
-      parsed = await compute(
+      resolved = await compute(
         _parsePlaylistIsolate,
         (rawContent, mergeQualityVariants),
       );
@@ -95,14 +98,14 @@ class SubscriptionRepository {
 
     final effectiveEpgUrl = subscription.epgUrl.trim().isNotEmpty
         ? subscription.epgUrl.trim()
-        : parsed.epgUrl.trim();
+        : resolved.epgUrl.trim();
     final effectiveUa = subscription.userAgent.trim().isNotEmpty
         ? subscription.userAgent.trim()
-        : parsed.userAgent.trim();
+        : resolved.userAgent.trim();
 
     await db.replaceChannels(
       subscriptionId: subId,
-      channels: parsed.channels,
+      channels: resolved.channels,
       detectedEpgUrl: effectiveEpgUrl,
       detectedUserAgent: effectiveUa,
     );
