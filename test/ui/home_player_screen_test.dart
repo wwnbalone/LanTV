@@ -213,6 +213,162 @@ void main() {
   });
 
   testWidgets(
+      'portrait player controls auto-hide after delay and toggle back on tap',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('BRTV 北京卫视 4K').first);
+    await tester.pumpAndSettle();
+
+    // Controls start visible
+    expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
+
+    // Controls auto-hide after 3.5s
+    await tester.pump(const Duration(milliseconds: 3600));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
+    expect(find.byIcon(Icons.fullscreen_rounded), findsNothing);
+
+    // Tap video area to show controls again
+    await tester.tap(find.byKey(const Key('portrait_player_tap_area')));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
+
+    // Controls auto-hide again after delay
+    await tester.pump(const Duration(milliseconds: 3600));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
+    expect(find.byIcon(Icons.fullscreen_rounded), findsNothing);
+  });
+
+  testWidgets(
+      'manual landscape fullscreen survives rotation without switching to desktop shell',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('BRTV 北京卫视 4K').first);
+    await tester.pumpAndSettle();
+
+    // Enter landscape fullscreen manually and rotate viewport to landscape
+    await tester.tap(find.byIcon(Icons.fullscreen_rounded));
+    await tester.pump();
+    tester.view.physicalSize = const Size(840, 420);
+    await tester.pumpAndSettle();
+
+    expect(find.text('选台'), findsOneWidget);
+    expect(find.text('Ctrl+K'), findsNothing);
+
+    // Landscape controls auto-hide and reappear on tap
+    await tester.pump(const Duration(milliseconds: 3600));
+    await tester.pumpAndSettle();
+    expect(find.text('选台'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('landscape_player_tap_area')));
+    await tester.pumpAndSettle();
+    expect(find.text('选台'), findsOneWidget);
+
+    // Exit fullscreen and return to portrait viewport
+    await tester.tap(find.byIcon(Icons.fullscreen_exit_rounded));
+    await tester.pump();
+    tester.view.physicalSize = const Size(420, 840);
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
+    expect(find.text('选台'), findsNothing);
+  });
+
+  testWidgets(
+      'sensor rotation enters landscape fullscreen and returns to portrait player',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('BRTV 北京卫视 4K').first);
+    await tester.pumpAndSettle();
+
+    // Rotate device to landscape
+    tester.view.physicalSize = const Size(840, 420);
+    await tester.pumpAndSettle();
+    expect(find.text('选台'), findsOneWidget);
+    expect(find.text('Ctrl+K'), findsNothing);
+
+    // Rotate device back to portrait
+    tester.view.physicalSize = const Size(420, 840);
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
+    expect(find.text('选台'), findsNothing);
+  });
+
+  testWidgets(
       'TV leanback shell opens dual-pane drawer with OK/Enter and switches channel',
       (tester) async {
     tester.view.physicalSize = const Size(1280, 720);

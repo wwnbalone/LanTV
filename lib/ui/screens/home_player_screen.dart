@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -15,8 +16,8 @@ import 'subscriptions_screen.dart';
 
 /// Adaptive root shell that dispatches to three dedicated platform experiences:
 /// - Android TV (`app.isTvMode`) -> `TvLeanbackShell` (my-tv-0 / mytv-android)
-/// - Windows / wide desktop (`>= 760px`) -> `DesktopWorkbenchShell` (IPTVnator / open-tv)
-/// - Android phone (`< 760px`) -> `PhoneLiveShell` (Simple Live / M3UAndroid)
+/// - Windows / wide desktop (`width >= 760px`) or large tablet (`shortestSide >= 700px`) -> `DesktopWorkbenchShell` (IPTVnator / open-tv)
+/// - Phone / compact tablet -> `PhoneLiveShell` (Simple Live / M3UAndroid)
 class HomePlayerScreen extends StatefulWidget {
   const HomePlayerScreen({super.key});
 
@@ -134,6 +135,18 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
     );
   }
 
+  bool _useDesktopWorkbench(Size size) {
+    final isMobilePlatform = !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    if (isMobilePlatform) {
+      // shortestSide is rotation-invariant so phones and compact tablets stay in
+      // PhoneLiveShell across portrait and landscape without unmounting state.
+      return size.shortestSide >= 700;
+    }
+    return size.width >= 760;
+  }
+
   Widget _buildVideoContent(AppController app) {
     final playback = app.playback;
     final ch = playback.currentChannel;
@@ -159,7 +172,7 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
         app: app,
         onConfigure: () => _openSubscriptions(
           context,
-          asDialog: MediaQuery.sizeOf(context).width >= 760,
+          asDialog: _useDesktopWorkbench(MediaQuery.sizeOf(context)),
         ),
       );
     }
@@ -179,7 +192,7 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
           );
         }
 
-        if (constraints.maxWidth >= 760) {
+        if (_useDesktopWorkbench(constraints.biggest)) {
           return DesktopWorkbenchShell(
             app: app,
             videoView: video,

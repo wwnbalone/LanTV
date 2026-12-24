@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,19 +40,27 @@ class PhoneLiveShell extends StatefulWidget {
 }
 
 class _PhoneLiveShellState extends State<PhoneLiveShell> {
+  static const Duration _controlsAutoHideDelay = Duration(milliseconds: 3500);
+
   final TextEditingController _searchCtrl = TextEditingController();
 
   _PhoneViewMode _viewMode = _PhoneViewMode.browse;
   int _navIndex = 0; // 0: 直播, 1: 收藏, 2: 我的
   bool _gridMode = false;
+  bool _portraitControlsVisible = true;
   bool _landscapeControlsVisible = true;
   bool _landscapeDrawerOpen = false;
+  bool _enteredLandscapeManually = false;
+  bool _dragOnLeftSide = true;
   double _brightnessLevel = 1.0; // 0.25..1.0 overlay simulation
   String _gestureHudText = '';
   IconData _gestureHudIcon = Icons.volume_up_rounded;
+  Orientation? _lastOrientation;
 
   Timer? _gestureHudTimer;
+  Timer? _portraitControlsHideTimer;
   Timer? _controlsHideTimer;
+  Timer? _orientationUnlockTimer;
   Timer? _clockTimer;
   DateTime _now = DateTime.now();
 
@@ -64,44 +73,120 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final orientation = MediaQuery.orientationOf(context);
+    final prev = _lastOrientation;
+    _lastOrientation = orientation;
+    if (prev == null || prev == orientation) return;
+
+    if (prev == Orientation.portrait &&
+        orientation == Orientation.landscape &&
+        _viewMode == _PhoneViewMode.portraitPlayer) {
+      _orientationUnlockTimer?.cancel();
+      _portraitControlsHideTimer?.cancel();
+      setState(() {
+        _viewMode = _PhoneViewMode.landscapeFullscreen;
+        _enteredLandscapeManually = false;
+        _landscapeControlsVisible = true;
+        _landscapeDrawerOpen = false;
+      });
+      unawaited(PlatformBridge.setFullscreen(true));
+      _scheduleControlsHide();
+    } else if (prev == Orientation.landscape &&
+        orientation == Orientation.portrait &&
+        _viewMode == _PhoneViewMode.landscapeFullscreen &&
+        !_enteredLandscapeManually) {
+      _controlsHideTimer?.cancel();
+      setState(() {
+        _viewMode = _PhoneViewMode.portraitPlayer;
+        _landscapeDrawerOpen = false;
+        _portraitControlsVisible = true;
+      });
+      unawaited(PlatformBridge.setFullscreen(false));
+      _schedulePortraitControlsHide();
+    }
+  }
+
+  @override
   void dispose() {
     _gestureHudTimer?.cancel();
+    _portraitControlsHideTimer?.cancel();
     _controlsHideTimer?.cancel();
+    _orientationUnlockTimer?.cancel();
     _clockTimer?.cancel();
     _searchCtrl.dispose();
     if (_viewMode == _PhoneViewMode.landscapeFullscreen) {
       unawaited(PlatformBridge.setFullscreen(false));
+    }
+    unawaited(SystemChrome.setPreferredOrientations(const []));
+    super.dispose();
+  }
+
+  void _openPlayer() {
+    if (MediaQuery.orientationOf(context) == Orientation.landscape) {
+      _enterLandscape(manualLock: false);
+    } else {
+      _enterPortraitPlayer();
+    }
+  }
+
+  void _enterPortraitPlayer() {
+    _controlsHideTimer?.cancel();
+    setState(() {
+      _viewMode = _PhoneViewMode.portraitPlayer;
+      _landscapeDrawerOpen = false;
+      _enteredLandscapeManually = false;
+      _portraitControlsVisible = true;
+    });
+    _schedulePortraitControlsHide();
+  }
+
+  void _returnToBrowse() {
+    _portraitControlsHideTimer?.cancel();
+    _controlsHideTimer?.cancel();
+    _orientationUnlockTimer?.cancel();
+    final wasFullscreen = _viewMode == _PhoneViewMode.landscapeFullscreen;
+    setState(() {
+      _viewMode = _PhoneViewMode.browse;
+      _landscapeDrawerOpen = false;
+      _enteredLandscapeManually = false;
+    });
+    if (wasFullscreen) {
+      unawaited(PlatformBridge.setFullscreen(false));
+    }
+    unawaited(SystemChrome.setPreferredOrientations(const []));
+  }
+
+  void _enterLandscape({bool manualLock = true}) {
+    _portraitControlsHideTimer?.cancel();
+    _orientationUnlockTimer?.cancel();
+    setState(() {
+      _viewMode = _PhoneViewMode.landscapeFullscreen;
+      _enteredLandscapeManually = manualLock;
+      _landscapeControlsVisible = true;
+      _landscapeDrawerOpen = false;
+    });
+    unawaited(PlatformBridge.setFullscreen(true));
+    if (manualLock) {
       unawaited(
         SystemChrome.setPreferredOrientations(const [
-          DeviceOrientation.portraitUp,
           DeviceOrientation.landscapeLeft,
           DeviceOrientation.landscapeRight,
         ]),
       );
     }
-    super.dispose();
-  }
-
-  void _enterLandscape() {
-    setState(() {
-      _viewMode = _PhoneViewMode.landscapeFullscreen;
-      _landscapeControlsVisible = true;
-      _landscapeDrawerOpen = false;
-    });
-    unawaited(PlatformBridge.setFullscreen(true));
-    unawaited(
-      SystemChrome.setPreferredOrientations(const [
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]),
-    );
     _scheduleControlsHide();
   }
 
   void _exitLandscape() {
+    _controlsHideTimer?.cancel();
+    _orientationUnlockTimer?.cancel();
     setState(() {
       _viewMode = _PhoneViewMode.portraitPlayer;
       _landscapeDrawerOpen = false;
+      _enteredLandscapeManually = false;
+      _portraitControlsVisible = true;
     });
     unawaited(PlatformBridge.setFullscreen(false));
     unawaited(
@@ -109,12 +194,39 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
         DeviceOrientation.portraitUp,
       ]),
     );
+    _orientationUnlockTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted && _viewMode != _PhoneViewMode.landscapeFullscreen) {
+        unawaited(SystemChrome.setPreferredOrientations(const []));
+      }
+    });
+    _schedulePortraitControlsHide();
+  }
+
+  void _schedulePortraitControlsHide() {
+    _portraitControlsHideTimer?.cancel();
+    _portraitControlsHideTimer = Timer(_controlsAutoHideDelay, () {
+      if (mounted && _viewMode == _PhoneViewMode.portraitPlayer) {
+        setState(() => _portraitControlsVisible = false);
+      }
+    });
+  }
+
+  void _togglePortraitControls() {
+    final nextVisible = !_portraitControlsVisible;
+    setState(() => _portraitControlsVisible = nextVisible);
+    if (nextVisible) {
+      _schedulePortraitControlsHide();
+    } else {
+      _portraitControlsHideTimer?.cancel();
+    }
   }
 
   void _scheduleControlsHide() {
     _controlsHideTimer?.cancel();
-    _controlsHideTimer = Timer(const Duration(milliseconds: 3500), () {
-      if (mounted && !_landscapeDrawerOpen) {
+    _controlsHideTimer = Timer(_controlsAutoHideDelay, () {
+      if (mounted &&
+          _viewMode == _PhoneViewMode.landscapeFullscreen &&
+          !_landscapeDrawerOpen) {
         setState(() => _landscapeControlsVisible = false);
       }
     });
@@ -151,11 +263,28 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
 
   @override
   Widget build(BuildContext context) {
-    return switch (_viewMode) {
+    final child = switch (_viewMode) {
       _PhoneViewMode.landscapeFullscreen => _buildLandscapeFullscreen(context),
       _PhoneViewMode.portraitPlayer => _buildPortraitPlayer(context),
       _PhoneViewMode.browse => _buildBrowseScaffold(context),
     };
+    return PopScope(
+      canPop: _viewMode == _PhoneViewMode.browse,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_viewMode == _PhoneViewMode.landscapeFullscreen) {
+          if (_landscapeDrawerOpen) {
+            setState(() => _landscapeDrawerOpen = false);
+            if (_landscapeControlsVisible) _scheduleControlsHide();
+          } else {
+            _exitLandscape();
+          }
+        } else if (_viewMode == _PhoneViewMode.portraitPlayer) {
+          _returnToBrowse();
+        }
+      },
+      child: child,
+    );
   }
 
   // -----------------------------------------------------------
@@ -364,9 +493,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
               borderRadius: BorderRadius.circular(16),
               onTap: () async {
                 await app.playChannel(ch);
-                if (mounted) {
-                  setState(() => _viewMode = _PhoneViewMode.portraitPlayer);
-                }
+                if (mounted) _openPlayer();
               },
               child: Padding(
                 padding: const EdgeInsets.all(12),
@@ -450,9 +577,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
               borderRadius: BorderRadius.circular(14),
               onTap: () async {
                 await app.playChannel(ch);
-                if (mounted) {
-                  setState(() => _viewMode = _PhoneViewMode.portraitPlayer);
-                }
+                if (mounted) _openPlayer();
               },
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -532,7 +657,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () => setState(() => _viewMode = _PhoneViewMode.portraitPlayer),
+          onTap: _openPlayer,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(
@@ -721,79 +846,154 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
             color: Colors.black,
             child: SafeArea(
               bottom: false,
-              child: AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    widget.videoView,
-                    Positioned(
-                      top: 6,
-                      left: 6,
-                      right: 6,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          IconButton(
-                            style: IconButton.styleFrom(
-                              backgroundColor: Colors.black45,
-                            ),
-                            icon: const Icon(
-                              Icons.arrow_back_rounded,
-                              color: Colors.white,
-                              size: 20,
-                            ),
-                            onPressed: () => setState(
-                              () => _viewMode = _PhoneViewMode.browse,
-                            ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final videoHeight = math.min(
+                    constraints.maxWidth * 9 / 16,
+                    MediaQuery.sizeOf(context).height * 0.55,
+                  );
+                  return SizedBox(
+                    width: constraints.maxWidth,
+                    height: videoHeight,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        widget.videoView,
+                        Positioned.fill(
+                          child: GestureDetector(
+                            key: const Key('portrait_player_tap_area'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _togglePortraitControls,
                           ),
-                          IconButton(
-                            style: IconButton.styleFrom(
-                              backgroundColor: Colors.black45,
-                            ),
-                            icon: const Icon(
-                              Icons.fullscreen_rounded,
-                              color: Colors.white,
-                              size: 22,
-                            ),
-                            onPressed: _enterLandscape,
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (widget.showBufferingPill)
-                      const Center(
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.2,
-                          color: Colors.white,
                         ),
-                      ),
-                    Positioned(
-                      left: 10,
-                      bottom: 8,
-                      child: Row(
-                        children: [
-                          const LiveStatusPill(
-                            isCatchup: false,
-                            compact: true,
-                          ),
-                          const SizedBox(width: 6),
-                          if (src != null && src.displayTag.isNotEmpty)
-                            QualityBadge(
-                              label: src.displayTag,
-                              compact: true,
-                              onDarkVideo: true,
+                        if (widget.showBufferingPill)
+                          const Center(
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: Colors.white,
                             ),
-                          const SizedBox(width: 6),
-                          StreamTelemetryPill(
-                            diagnostics: playback.engineState.diagnostics,
-                            onDarkVideo: true,
                           ),
-                        ],
-                      ),
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 180),
+                            child: _portraitControlsVisible
+                                ? Container(
+                                    key: const ValueKey('portrait_top_bar'),
+                                    padding: const EdgeInsets.fromLTRB(
+                                      6,
+                                      6,
+                                      6,
+                                      14,
+                                    ),
+                                    decoration: const BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          Colors.black54,
+                                          Colors.transparent,
+                                        ],
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        IconButton(
+                                          style: IconButton.styleFrom(
+                                            backgroundColor: Colors.black45,
+                                          ),
+                                          icon: const Icon(
+                                            Icons.arrow_back_rounded,
+                                            color: Colors.white,
+                                            size: 20,
+                                          ),
+                                          onPressed: _returnToBrowse,
+                                        ),
+                                        IconButton(
+                                          style: IconButton.styleFrom(
+                                            backgroundColor: Colors.black45,
+                                          ),
+                                          icon: const Icon(
+                                            Icons.fullscreen_rounded,
+                                            color: Colors.white,
+                                            size: 22,
+                                          ),
+                                          onPressed: () =>
+                                              _enterLandscape(manualLock: true),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : const SizedBox.shrink(
+                                    key: ValueKey('portrait_top_bar_hidden'),
+                                  ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: IgnorePointer(
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 180),
+                              child: _portraitControlsVisible
+                                  ? Container(
+                                      key: const ValueKey('portrait_bottom_bar'),
+                                      padding: const EdgeInsets.fromLTRB(
+                                        10,
+                                        14,
+                                        10,
+                                        8,
+                                      ),
+                                      decoration: const BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.bottomCenter,
+                                          end: Alignment.topCenter,
+                                          colors: [
+                                            Colors.black54,
+                                            Colors.transparent,
+                                          ],
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const LiveStatusPill(
+                                            isCatchup: false,
+                                            compact: true,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          if (src != null &&
+                                              src.displayTag.isNotEmpty)
+                                            QualityBadge(
+                                              label: src.displayTag,
+                                              compact: true,
+                                              onDarkVideo: true,
+                                            ),
+                                          const SizedBox(width: 6),
+                                          StreamTelemetryPill(
+                                            diagnostics:
+                                                playback.engineState.diagnostics,
+                                            onDarkVideo: true,
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(
+                                      key: ValueKey(
+                                        'portrait_bottom_bar_hidden',
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
           ),
@@ -1016,7 +1216,6 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       backgroundColor: Colors.black,
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final isLeft = ValueNotifier<bool>(true);
           return Stack(
             fit: StackFit.expand,
             children: [
@@ -1033,25 +1232,31 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
 
               // Gesture detector (tap to toggle controls, left swipe brightness, right swipe volume)
               GestureDetector(
-                behavior: HitTestBehavior.translucent,
+                key: const Key('landscape_player_tap_area'),
+                behavior: HitTestBehavior.opaque,
                 onTap: () {
                   if (_landscapeDrawerOpen) {
                     setState(() => _landscapeDrawerOpen = false);
+                    if (_landscapeControlsVisible) _scheduleControlsHide();
                     return;
                   }
                   setState(
                     () =>
                         _landscapeControlsVisible = !_landscapeControlsVisible,
                   );
-                  if (_landscapeControlsVisible) _scheduleControlsHide();
+                  if (_landscapeControlsVisible) {
+                    _scheduleControlsHide();
+                  } else {
+                    _controlsHideTimer?.cancel();
+                  }
                 },
                 onVerticalDragStart: (details) {
-                  isLeft.value =
+                  _dragOnLeftSide =
                       details.localPosition.dx < constraints.maxWidth / 2;
                 },
                 onVerticalDragUpdate: (details) {
                   final delta = -details.delta.dy / 180.0;
-                  if (isLeft.value) {
+                  if (_dragOnLeftSide) {
                     _brightnessLevel =
                         (_brightnessLevel + delta).clamp(0.28, 1.0);
                     _showGestureHud(
@@ -1072,6 +1277,14 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                   }
                 },
               ),
+
+              if (widget.showBufferingPill)
+                const Center(
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Colors.white,
+                  ),
+                ),
 
               if (_gestureHudText.isNotEmpty)
                 Center(
@@ -1218,6 +1431,15 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                             },
                             child: const Text('选台'),
                           ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            tooltip: '退出全屏',
+                            icon: const Icon(
+                              Icons.fullscreen_exit_rounded,
+                              color: Colors.white,
+                            ),
+                            onPressed: _exitLandscape,
+                          ),
                         ],
                       ),
                     ),
@@ -1257,9 +1479,12 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                                   color: Colors.white70,
                                   size: 18,
                                 ),
-                                onPressed: () => setState(
-                                  () => _landscapeDrawerOpen = false,
-                                ),
+                                onPressed: () {
+                                  setState(() => _landscapeDrawerOpen = false);
+                                  if (_landscapeControlsVisible) {
+                                    _scheduleControlsHide();
+                                  }
+                                },
                               ),
                             ],
                           ),
