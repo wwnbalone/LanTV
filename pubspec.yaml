@@ -1,7 +1,7 @@
 name: lan_iptv_player
 description: "Cross-platform LAN IPTV player for Windows and Android/Android TV with Beijing Unicom and rtp2httpd catchup support."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.14.0

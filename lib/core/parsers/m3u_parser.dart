@@ -15,8 +15,28 @@ class ParsedPlaylist {
   final String userAgent;
 }
 
+/// Parsed station identity and quality metadata extracted from a playlist title.
+class StationQualityInfo {
+  const StationQualityInfo({
+    required this.station,
+    this.qualityTag = '',
+    this.height = 0,
+    this.range = '',
+    this.lineSuffix = '',
+  });
+
+  final String station;
+  final String qualityTag;
+  final int height;
+  final String range;
+  final String lineSuffix;
+
+  bool get hasQuality => qualityTag.isNotEmpty;
+}
+
 /// Pure-Dart, isolate-safe parser supporting M3U/M3U8, multi-line `$label` routes,
-/// `#EXTVLCOPT` headers, catchup attributes, and Chinese TXT `#genre#` playlists.
+/// `#EXTVLCOPT` headers, catchup attributes, Chinese TXT `#genre#` and 3-column TXT
+/// (`分组,频道名,url`), and optional merging of multi-quality variants.
 class M3uParser {
   const M3uParser._();
 
@@ -24,10 +44,86 @@ class M3uParser {
     r'([\w-]+)\s*=\s*(?:"([^"]*)"|' "'" r"([^']*)'" r'|([^\s,]+))',
   );
 
+  static final RegExp _lineSuffixPattern =
+      RegExp(r'\s*[·•\-]\s*((?:线路|源)\s*\d+)\s*$');
+  static final RegExp _dotQualityPattern = RegExp(
+    r'^(.+?)\s*[·•]\s*([48][Kk]|[12]?\d{3}[PpIi])(?:\s+(HDR10\+?|HDR|SDR))?\s*$',
+  );
+  static final RegExp _bracketQualityPattern = RegExp(
+    r'^(.+?)\s*\[([48][Kk]|[12]?\d{3}[PpIi])(?:\s+(HDR10\+?|HDR|SDR))?\]\s*$',
+  );
+  static final RegExp _streamSchemePattern =
+      RegExp(r'^(?:https?|rtp|udp|rtsp)://', caseSensitive: false);
+
+  /// Extracts clean station name and quality metadata from titles such as:
+  /// - `BRTV北京卫视 · 4K HDR`
+  /// - `BRTV北京卫视 · 1080P · 线路 1`
+  /// - `湖南卫视 [4K HDR]`
+  /// - `CCTV-3综艺 · 1080P`
+  static StationQualityInfo extractStationAndQuality(String rawName) {
+    var working = rawName.trim();
+    if (working.isEmpty) {
+      return const StationQualityInfo(station: '');
+    }
+
+    var lineSuffix = '';
+    final lineMatch = _lineSuffixPattern.firstMatch(working);
+    if (lineMatch != null) {
+      lineSuffix = lineMatch.group(1)!.trim();
+      working = working.substring(0, lineMatch.start).trim();
+    }
+
+    RegExpMatch? qMatch = _dotQualityPattern.firstMatch(working);
+    qMatch ??= _bracketQualityPattern.firstMatch(working);
+    if (qMatch != null) {
+      final station = qMatch.group(1)!.trim();
+      final resToken = qMatch.group(2)!.toUpperCase();
+      final rangeToken = (qMatch.group(3) ?? '').toUpperCase();
+      if (station.isNotEmpty) {
+        final (normalizedTag, height) = _normalizeQualityToken(resToken, rangeToken);
+        return StationQualityInfo(
+          station: station,
+          qualityTag: normalizedTag,
+          height: height,
+          range: rangeToken,
+          lineSuffix: lineSuffix,
+        );
+      }
+    }
+
+    return StationQualityInfo(
+      station: rawName.trim(),
+      lineSuffix: lineSuffix,
+    );
+  }
+
+  static (String tag, int height) _normalizeQualityToken(
+    String resToken,
+    String rangeToken,
+  ) {
+    String base;
+    int height;
+    if (resToken == '8K') {
+      base = '8K';
+      height = 4320;
+    } else if (resToken == '4K') {
+      base = '4K';
+      height = 2160;
+    } else {
+      final digits = int.tryParse(resToken.substring(0, resToken.length - 1)) ?? 0;
+      final scan = resToken.endsWith('I') ? 'i' : 'P';
+      height = digits;
+      base = '$digits$scan';
+    }
+    final tag = rangeToken.isNotEmpty ? '$base $rangeToken' : base;
+    return (tag, height);
+  }
+
   /// Parses playlist text into a [ParsedPlaylist].
   static ParsedPlaylist parse(
     String content, {
     int subscriptionId = 0,
+    bool mergeQualityVariants = false,
   }) {
     final trimmed = content.replaceFirst('\uFEFF', '').trim();
     if (trimmed.isEmpty) {
@@ -35,9 +131,17 @@ class M3uParser {
     }
 
     if (_looksLikeM3u(trimmed)) {
-      return _parseM3u(trimmed, subscriptionId: subscriptionId);
+      return _parseM3u(
+        trimmed,
+        subscriptionId: subscriptionId,
+        mergeQualityVariants: mergeQualityVariants,
+      );
     }
-    return _parseTxtGenre(trimmed, subscriptionId: subscriptionId);
+    return _parseTxtGenre(
+      trimmed,
+      subscriptionId: subscriptionId,
+      mergeQualityVariants: mergeQualityVariants,
+    );
   }
 
   static bool _looksLikeM3u(String content) {
@@ -50,6 +154,7 @@ class M3uParser {
   static ParsedPlaylist _parseM3u(
     String content, {
     required int subscriptionId,
+    required bool mergeQualityVariants,
   }) {
     final lines = const LineSplitter().convert(content);
     String epgUrl = '';
@@ -74,6 +179,9 @@ class M3uParser {
 
       final attrs = pendingAttrs!;
       final rawName = pendingName!.trim();
+      final qInfo = extractStationAndQuality(rawName);
+      final shouldMergeQuality = mergeQualityVariants && qInfo.hasQuality;
+      final channelName = shouldMergeQuality ? qInfo.station : rawName;
       final tvgId = attrs['tvg-id'] ?? '';
       final tvgName = attrs['tvg-name'] ?? '';
       final groupTitle = (attrs['group-title'] ?? '').trim().isNotEmpty
@@ -86,15 +194,38 @@ class M3uParser {
           int.tryParse(attrs['catchup-days'] ?? attrs['timeshift'] ?? '') ?? 7;
       final explicitNo = int.tryParse(attrs['tvg-chno'] ?? '');
 
-      final key = tvgId.isNotEmpty
-          ? 'id:$tvgId|$groupTitle|$rawName'
-          : 'name:$groupTitle|$rawName';
+      final enrichedSources = pendingSources.map((src) {
+        if (!qInfo.hasQuality) return src;
+        final builtLabel = qInfo.lineSuffix.isNotEmpty
+            ? '${qInfo.qualityTag} · ${qInfo.lineSuffix}'
+            : qInfo.qualityTag;
+        final effectiveLabel =
+            (shouldMergeQuality || src.label.startsWith('线路'))
+                ? builtLabel
+                : src.label;
+        return ChannelSource(
+          url: src.url,
+          label: effectiveLabel,
+          headers: src.headers,
+          qualityTag: qInfo.qualityTag,
+          height: qInfo.height,
+          range: qInfo.range,
+          score: src.score,
+          latencyMs: src.latencyMs,
+        );
+      }).toList(growable: false);
+
+      final key = shouldMergeQuality
+          ? 'station:$groupTitle|${qInfo.station}'
+          : (tvgId.isNotEmpty
+              ? 'id:$tvgId|$groupTitle|$rawName'
+              : 'name:$groupTitle|$rawName');
 
       final existingIdx = mergeIndex[key];
       if (existingIdx != null) {
         final existing = channels[existingIdx];
         final mergedSources = List<ChannelSource>.from(existing.sources);
-        for (final src in pendingSources) {
+        for (final src in enrichedSources) {
           if (!mergedSources.any((e) => e.url == src.url)) {
             mergedSources.add(src);
           }
@@ -114,13 +245,13 @@ class M3uParser {
         channels.add(
           Channel(
             subscriptionId: subscriptionId,
-            channelNumber: explicitNo ?? (index + 1),
-            name: rawName,
+            channelNumber: shouldMergeQuality ? (index + 1) : (explicitNo ?? (index + 1)),
+            name: channelName,
             groupTitle: groupTitle,
-            tvgId: tvgId,
-            tvgName: tvgName,
+            tvgId: shouldMergeQuality ? (tvgId.isNotEmpty ? tvgId : '') : tvgId,
+            tvgName: shouldMergeQuality ? qInfo.station : tvgName,
             logoUrl: logoUrl,
-            sources: List<ChannelSource>.unmodifiable(pendingSources),
+            sources: List<ChannelSource>.unmodifiable(enrichedSources),
             catchupMode: catchupMode,
             catchupSource: catchupSource,
             catchupDays: catchupDays > 0 ? catchupDays : 7,
@@ -219,6 +350,10 @@ class M3uParser {
 
     flushPending();
 
+    if (mergeQualityVariants) {
+      _sortMergedSourcesDescending(channels);
+    }
+
     return ParsedPlaylist(
       channels: channels,
       epgUrl: epgUrl,
@@ -226,9 +361,25 @@ class M3uParser {
     );
   }
 
+  static void _sortMergedSourcesDescending(List<Channel> channels) {
+    for (var i = 0; i < channels.length; i++) {
+      final ch = channels[i];
+      if (ch.sources.length <= 1) continue;
+      if (!ch.sources.any((s) => s.qualityTag.isNotEmpty)) continue;
+      final sorted = List<ChannelSource>.from(ch.sources)
+        ..sort((a, b) {
+          final q = b.qualityRank.compareTo(a.qualityRank);
+          if (q != 0) return q;
+          return b.score.compareTo(a.score);
+        });
+      channels[i] = ch.copyWith(sources: List<ChannelSource>.unmodifiable(sorted));
+    }
+  }
+
   static ParsedPlaylist _parseTxtGenre(
     String content, {
     required int subscriptionId,
+    required bool mergeQualityVariants,
   }) {
     final lines = const LineSplitter().convert(content);
     var currentGroup = '默认分组';
@@ -245,11 +396,35 @@ class M3uParser {
         continue;
       }
 
-      final commaIdx = line.indexOf(',');
-      if (commaIdx <= 0) continue;
-      final name = line.substring(0, commaIdx).trim();
-      final urlField = line.substring(commaIdx + 1).trim();
-      if (name.isEmpty || urlField.isEmpty) continue;
+      final firstComma = line.indexOf(',');
+      if (firstComma <= 0) continue;
+
+      String rowGroup = currentGroup;
+      String rawName;
+      String urlField;
+
+      // Detect 3-column TXT format: `分组,频道名,url` (used by iptv_manager v1 /playlist.txt)
+      final secondComma = line.indexOf(',', firstComma + 1);
+      if (secondComma > firstComma) {
+        final candidateUrl = line.substring(secondComma + 1).trim();
+        if (_streamSchemePattern.hasMatch(candidateUrl)) {
+          final parsedGroup = line.substring(0, firstComma).trim();
+          rowGroup = parsedGroup.isNotEmpty ? parsedGroup : currentGroup;
+          rawName = line.substring(firstComma + 1, secondComma).trim();
+          urlField = candidateUrl;
+        } else {
+          rawName = line.substring(0, firstComma).trim();
+          urlField = line.substring(firstComma + 1).trim();
+        }
+      } else {
+        rawName = line.substring(0, firstComma).trim();
+        urlField = line.substring(firstComma + 1).trim();
+      }
+      if (rawName.isEmpty || urlField.isEmpty) continue;
+
+      final qInfo = extractStationAndQuality(rawName);
+      final shouldMergeQuality = mergeQualityVariants && qInfo.hasQuality;
+      final channelName = shouldMergeQuality ? qInfo.station : rawName;
 
       // Support multi-source separated by '#'
       final rawUrls = urlField.split('#');
@@ -257,16 +432,31 @@ class M3uParser {
       for (var i = 0; i < rawUrls.length; i++) {
         final (cleanUrl, label) = splitSourceLabel(rawUrls[i].trim());
         if (cleanUrl.isEmpty) continue;
+        final builtLabel = qInfo.hasQuality
+            ? (qInfo.lineSuffix.isNotEmpty
+                ? '${qInfo.qualityTag} · ${qInfo.lineSuffix}'
+                : qInfo.qualityTag)
+            : '';
+        final effectiveLabel = label.isNotEmpty
+            ? label
+            : (builtLabel.isNotEmpty
+                ? builtLabel
+                : _inferDefaultLabel(cleanUrl, i));
         parsedSources.add(
           ChannelSource(
             url: cleanUrl,
-            label: label.isNotEmpty ? label : _inferDefaultLabel(cleanUrl, i),
+            label: effectiveLabel,
+            qualityTag: qInfo.qualityTag,
+            height: qInfo.height,
+            range: qInfo.range,
           ),
         );
       }
       if (parsedSources.isEmpty) continue;
 
-      final key = 'name:$currentGroup|$name';
+      final key = shouldMergeQuality
+          ? 'station:$rowGroup|${qInfo.station}'
+          : 'name:$rowGroup|$rawName';
       final existingIdx = mergeIndex[key];
       if (existingIdx != null) {
         final existing = channels[existingIdx];
@@ -284,14 +474,18 @@ class M3uParser {
           Channel(
             subscriptionId: subscriptionId,
             channelNumber: idx + 1,
-            name: name,
-            groupTitle: currentGroup,
-            tvgName: name,
+            name: channelName,
+            groupTitle: rowGroup,
+            tvgName: channelName,
             sources: parsedSources,
             sortOrder: idx,
           ),
         );
       }
+    }
+
+    if (mergeQualityVariants) {
+      _sortMergedSourcesDescending(channels);
     }
 
     return ParsedPlaylist(channels: channels);

@@ -94,6 +94,52 @@ void main() {
       expect(adapter.normalizeChannelNameForEpg('BRTV 北京卫视 4K'), '北京卫视');
       expect(adapter.normalizeChannelNameForEpg('BRTV 体育休闲 HD'), 'BTV体育休闲');
       expect(adapter.normalizeChannelNameForEpg('BTV冬奥纪实'), 'BTV纪实科教');
+      expect(adapter.normalizeChannelNameForEpg('BRTV北京卫视 · 4K SDR'), '北京卫视');
+      expect(adapter.normalizeChannelNameForEpg('BRTV北京卫视 · 1080P · 线路 1'), '北京卫视');
+      expect(adapter.normalizeChannelNameForEpg('CCTV-3综艺 · 1080P'), 'CCTV3');
+    });
+
+    test('passes IPTV Manager URLs through unchanged without adding r2h-token or TZ UA', () {
+      const relay = RelayConfig(
+        relayType: RelayType.iptvManager,
+        baseUrl: 'http://192.168.2.1:5000',
+        r2hToken: 'should_not_attach',
+        injectR2hTimezoneUa: true,
+        forceRewriteProxyHost: true,
+      );
+      const url = 'http://192.168.2.1:5000/live/0123456789abcdef01234567.ts';
+      expect(adapter.rewriteLiveUrl(url, relay), url);
+      final headers = adapter.buildPlaybackHeaders(
+        relay: relay,
+        subscriptionUserAgent: 'LanTV/1.0',
+      );
+      expect(headers['User-Agent'], 'LanTV/1.0');
+      expect(headers.containsKey('Cookie'), isFalse);
+
+      final catchupCh = const Channel(
+        subscriptionId: 1,
+        channelNumber: 1,
+        name: 'BRTV北京卫视',
+        catchupMode: 'default',
+        catchupSource: 'http://192.168.2.1:5000/catchup/fallback.m3u8?playseek=\${(b)yyyyMMddHHmmss}-\${(e)yyyyMMddHHmmss}',
+        sources: [
+          ChannelSource(
+            url: url,
+            qualityTag: '4K HDR',
+            catchupSource: 'http://192.168.2.1:5000/catchup/0123456789abcdef01234567.m3u8?playseek=\${(b)yyyyMMddHHmmss}-\${(e)yyyyMMddHHmmss}',
+          ),
+        ],
+      );
+      expect(
+        adapter.resolveCatchupUrl(
+          channel: catchupCh,
+          source: catchupCh.sources.first,
+          startUtc: startUtc,
+          endUtc: endUtc,
+          relay: relay,
+        ),
+        'http://192.168.2.1:5000/catchup/0123456789abcdef01234567.m3u8?playseek=20261222120000-20261222130000',
+      );
     });
   });
 }

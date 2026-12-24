@@ -164,4 +164,55 @@ void main() {
     await ctrl.seekCatchup(const Duration(minutes: 5));
     expect(engine.nativeSeeks, [const Duration(minutes: 5)]);
   });
+
+  test('auto-failover switches to backup line on error and stops once all lines are tried', () async {
+    final engine = FakePlayerEngine();
+    final ctrl = IptvPlaybackController(engine: engine, enableWakelock: false);
+    addTearDown(() async {
+      ctrl.dispose();
+      await engine.dispose();
+    });
+
+    const liveSub = Subscription(
+      id: 2,
+      name: 'IPTV Manager',
+      url: 'http://192.168.2.1:5000/playlist.m3u',
+      regionId: 'beijing_unicom',
+      relayConfig: RelayConfig(
+        relayType: RelayType.iptvManager,
+        baseUrl: 'http://192.168.2.1:5000',
+      ),
+    );
+    const multiCh = Channel(
+      id: 20,
+      subscriptionId: 2,
+      channelNumber: 1,
+      name: 'BRTV北京卫视',
+      sources: [
+        ChannelSource(
+          url: 'http://192.168.2.1:5000/live/111111111111111111111111.ts',
+          qualityTag: '4K HDR',
+        ),
+        ChannelSource(
+          url: 'http://192.168.2.1:5000/live/222222222222222222222222.ts',
+          qualityTag: '1080P',
+        ),
+      ],
+    );
+
+    await ctrl.playLive(subscription: liveSub, channel: multiCh);
+    expect(ctrl.activeSourceIndex, 0);
+
+    // First error -> auto-switches to 1080P backup line
+    engine.emitState(const EngineState(errorMessage: '502 Bad Gateway'));
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.activeSourceIndex, 1);
+    expect(ctrl.statusNotice, contains('已自动切换至 1080P'));
+    expect(engine.openedUrls.length, 2);
+
+    // Second error -> all lines tried, stops without infinite loop
+    engine.emitState(const EngineState(errorMessage: '504 Gateway Timeout'));
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.openedUrls.length, 2);
+  });
 }

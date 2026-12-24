@@ -38,6 +38,10 @@ class MediaKitPlayerEngine implements PlayerEngine {
 
   EngineState _state = const EngineState();
   String _activeUrl = '';
+  String _appliedSettingsSig = '';
+  bool _volumeInitialized = false;
+  Timer? _metaTimerFast;
+  Timer? _metaTimerLate;
   bool _disposed = false;
 
   @override
@@ -155,39 +159,74 @@ class MediaKitPlayerEngine implements PlayerEngine {
     AppSettings settings, {
     PlaybackMode mode = PlaybackMode.live,
   }) async {
-    await _setMpvProperty('hwdec', settings.hwdecMode.mpvValue);
-    await _setMpvProperty('deinterlace', settings.deinterlaceMode.name);
+    final sig =
+        '${mode.name}|${settings.hwdecMode.name}|${settings.deinterlaceMode.name}|${settings.cacheProfile.name}|${settings.autoReconnect}';
+    if (sig != _appliedSettingsSig) {
+      await _setMpvProperty('hwdec', settings.hwdecMode.mpvValue);
+      await _setMpvProperty('deinterlace', settings.deinterlaceMode.name);
+      await _setMpvProperty('cache', 'yes');
 
-    if (mode == PlaybackMode.catchup) {
-      await _setMpvProperty('demuxer-max-bytes', '32MiB');
-      await _setMpvProperty('demuxer-max-back-bytes', '8MiB');
-      await _setMpvProperty('cache-secs', '20');
-      await _setMpvProperty('network-timeout', '15');
-    } else {
-      await _setMpvProperty(
-        'demuxer-max-bytes',
-        settings.cacheProfile.demuxerMaxBytes,
-      );
-      await _setMpvProperty(
-        'demuxer-max-back-bytes',
-        settings.cacheProfile.demuxerMaxBackBytes,
-      );
-      await _setMpvProperty(
-        'cache-secs',
-        settings.cacheProfile.cacheSecs.toString(),
-      );
-      await _setMpvProperty('network-timeout', '10');
+      if (mode == PlaybackMode.catchup) {
+        await _setMpvProperty('demuxer-max-bytes', '32MiB');
+        await _setMpvProperty('demuxer-max-back-bytes', '8MiB');
+        await _setMpvProperty('cache-secs', '20');
+        await _setMpvProperty('network-timeout', '15');
+        await _setMpvProperty('demuxer-lavf-probesize', '2000000');
+        await _setMpvProperty('demuxer-lavf-analyzeduration', '2');
+      } else {
+        await _setMpvProperty(
+          'demuxer-max-bytes',
+          settings.cacheProfile.demuxerMaxBytes,
+        );
+        await _setMpvProperty(
+          'demuxer-max-back-bytes',
+          settings.cacheProfile.demuxerMaxBackBytes,
+        );
+        await _setMpvProperty(
+          'cache-secs',
+          settings.cacheProfile.cacheSecs.toString(),
+        );
+        await _setMpvProperty('network-timeout', '10');
+        // Fast MPEG-TS live probe tuning for instant LAN channel zapping
+        if (settings.cacheProfile == PlayerCacheProfile.stable) {
+          await _setMpvProperty('demuxer-lavf-probesize', '2000000');
+          await _setMpvProperty('demuxer-lavf-analyzeduration', '2');
+        } else {
+          await _setMpvProperty('demuxer-lavf-probesize', '1000000');
+          await _setMpvProperty('demuxer-lavf-analyzeduration', '1.2');
+        }
+      }
+
+      if (settings.autoReconnect) {
+        await _setMpvProperty(
+          'stream-lavf-o',
+          'reconnect=1,reconnect_streamed=1,reconnect_delay_max=3',
+        );
+      } else {
+        await _setMpvProperty('stream-lavf-o', '');
+      }
+      _appliedSettingsSig = sig;
     }
 
-    if (settings.autoReconnect) {
-      await _setMpvProperty(
-        'stream-lavf-o',
-        'reconnect=1,reconnect_streamed=1,reconnect_delay_max=3',
-      );
-    } else {
-      await _setMpvProperty('stream-lavf-o', '');
+    if (!_volumeInitialized) {
+      _volumeInitialized = true;
+      await _player.setVolume(settings.defaultVolume.clamp(0.0, 100.0));
     }
-    await _player.setVolume(settings.defaultVolume.clamp(0.0, 100.0));
+  }
+
+  void _scheduleMetadataRefresh(String url) {
+    _metaTimerFast?.cancel();
+    _metaTimerLate?.cancel();
+    _metaTimerFast = Timer(const Duration(milliseconds: 900), () {
+      if (!_disposed && _activeUrl == url) {
+        unawaited(_refreshDecoderMetadata());
+      }
+    });
+    _metaTimerLate = Timer(const Duration(milliseconds: 2500), () {
+      if (!_disposed && _activeUrl == url) {
+        unawaited(_refreshDecoderMetadata());
+      }
+    });
   }
 
   @override
@@ -198,6 +237,8 @@ class MediaKitPlayerEngine implements PlayerEngine {
     required AppSettings settings,
   }) async {
     _activeUrl = url;
+    _metaTimerFast?.cancel();
+    _metaTimerLate?.cancel();
     _emit(
       _state.copyWith(
         isBuffering: true,
@@ -215,7 +256,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
       ),
       play: true,
     );
-    await _refreshDecoderMetadata();
+    _scheduleMetadataRefresh(url);
   }
 
   Future<void> _refreshDecoderMetadata() async {
@@ -223,19 +264,22 @@ class MediaKitPlayerEngine implements PlayerEngine {
     if (platform is! NativePlayer) return;
     try {
       final vcodec = await platform.getProperty('video-codec');
+      final acodec = await platform.getProperty('audio-codec');
       final hwdec = await platform.getProperty('hwdec-current');
       final fpsStr = await platform.getProperty('container-fps');
       final bpsStr = await platform.getProperty('video-bitrate');
       _emit(
         _state.copyWith(
           diagnostics: PlaybackDiagnostics(
-            videoCodec: vcodec,
-            audioCodec: _state.diagnostics.audioCodec,
+            videoCodec: vcodec.isNotEmpty ? vcodec : _state.diagnostics.videoCodec,
+            audioCodec: acodec.isNotEmpty ? acodec : _state.diagnostics.audioCodec,
             width: _state.diagnostics.width,
             height: _state.diagnostics.height,
             fps: double.tryParse(fpsStr) ?? _state.diagnostics.fps,
-            hwdecCurrent: hwdec,
-            bitrateKbps: (double.tryParse(bpsStr) ?? 0) / 1000.0,
+            hwdecCurrent: hwdec.isNotEmpty ? hwdec : _state.diagnostics.hwdecCurrent,
+            bitrateKbps: (double.tryParse(bpsStr) ?? 0) > 0
+                ? (double.tryParse(bpsStr) ?? 0) / 1000.0
+                : _state.diagnostics.bitrateKbps,
             activeUrl: _activeUrl,
             lastError: _state.diagnostics.lastError,
           ),
@@ -303,6 +347,8 @@ class MediaKitPlayerEngine implements PlayerEngine {
   @override
   Future<void> dispose() async {
     _disposed = true;
+    _metaTimerFast?.cancel();
+    _metaTimerLate?.cancel();
     for (final sub in _subs) {
       await sub.cancel();
     }

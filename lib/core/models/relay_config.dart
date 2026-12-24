@@ -2,6 +2,7 @@ import 'dart:convert';
 
 /// LAN IPTV forwarding / relay server protocol type.
 enum RelayType {
+  iptvManager,
   rtp2httpd,
   udpxy,
   msdLite,
@@ -15,10 +16,19 @@ enum RelayType {
   }
 
   String get displayName => switch (this) {
+        RelayType.iptvManager => 'IPTV Manager (v2 局域网 / v1 聚合服务)',
         RelayType.rtp2httpd => 'rtp2httpd (推荐，支持 FCC / RTSP 回看)',
         RelayType.udpxy => 'udpxy (组播转单播)',
         RelayType.msdLite => 'msd_lite (组播转单播)',
         RelayType.direct => '直连 / 保持原始地址',
+      };
+
+  String get shortLabel => switch (this) {
+        RelayType.iptvManager => 'IPTV Manager',
+        RelayType.rtp2httpd => 'rtp2httpd',
+        RelayType.udpxy => 'udpxy',
+        RelayType.msdLite => 'msd_lite',
+        RelayType.direct => '直连',
       };
 }
 

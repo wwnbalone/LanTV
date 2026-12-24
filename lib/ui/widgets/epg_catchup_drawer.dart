@@ -5,19 +5,21 @@ import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 import 'focusable_card.dart';
 
-/// 7-day EPG timeline drawer with catchup ("回看" / "从头看") and live badges.
+/// 7-day EPG timeline drawer with catchup ("回看") and live progress indicators.
 class EpgCatchupDrawer extends StatelessWidget {
   const EpgCatchupDrawer({
     super.key,
     required this.controller,
     this.onProgramSelected,
     this.onClose,
+    this.onConfigureEpg,
     this.isEmbedded = false,
   });
 
   final AppController controller;
   final ValueChanged<EpgProgram>? onProgramSelected;
   final VoidCallback? onClose;
+  final VoidCallback? onConfigureEpg;
   final bool isEmbedded;
 
   String _fmtDateLabel(DateTime day) {
@@ -48,10 +50,14 @@ class EpgCatchupDrawer extends StatelessWidget {
     final body = Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 8, 8),
+          padding: const EdgeInsets.fromLTRB(14, 12, 8, 8),
           child: Row(
             children: [
-              const Icon(Icons.history_rounded, size: 18, color: AppTheme.catchupGreen),
+              const Icon(
+                Icons.calendar_view_day_rounded,
+                size: 18,
+                color: AppTheme.catchupGreen,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(
@@ -60,7 +66,7 @@ class EpgCatchupDrawer extends StatelessWidget {
                     Text(
                       ch != null ? '${ch.name} · 节目单' : '节目单与回看',
                       style: const TextStyle(
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
                         fontSize: 14,
                         color: AppTheme.textPrimary,
                       ),
@@ -72,10 +78,10 @@ class EpgCatchupDrawer extends StatelessWidget {
                           ? '请选择频道'
                           : ch.supportsCatchup
                               ? '支持 ${ch.catchupDays} 天时移回看'
-                              : '该频道暂无回看源',
+                              : '纯直播频道（暂无回看源）',
                       style: const TextStyle(
                         fontSize: 11,
-                        color: AppTheme.textSecondary,
+                        color: AppTheme.textMuted,
                       ),
                     ),
                   ],
@@ -83,9 +89,10 @@ class EpgCatchupDrawer extends StatelessWidget {
               ),
               if (onClose != null)
                 IconButton(
-                  icon: const Icon(Icons.close, size: 18),
+                  icon: const Icon(Icons.close_rounded, size: 18),
                   color: AppTheme.textSecondary,
                   onPressed: onClose,
+                  tooltip: '关闭 (Esc)',
                 ),
             ],
           ),
@@ -109,7 +116,7 @@ class EpgCatchupDrawer extends StatelessWidget {
                 labelStyle: TextStyle(
                   fontSize: 12,
                   color: sel ? AppTheme.accent : AppTheme.textSecondary,
-                  fontWeight: sel ? FontWeight.w600 : FontWeight.w400,
+                  fontWeight: sel ? FontWeight.w700 : FontWeight.w400,
                 ),
                 backgroundColor: AppTheme.surfaceElevated,
                 selectedColor: AppTheme.accentSoft,
@@ -125,22 +132,16 @@ class EpgCatchupDrawer extends StatelessWidget {
           child: controller.isLoadingDayEpg
               ? const Center(child: CircularProgressIndicator())
               : programs.isEmpty
-                  ? Center(
-                      child: Text(
-                        ch == null
-                            ? '暂无选中频道'
-                            : controller.matchedEpgIdFor(ch) == null
-                                ? '该频道尚未匹配到 XMLTV 节目单'
-                                : '当日暂无节目数据',
-                        style: const TextStyle(
-                          color: AppTheme.textMuted,
-                          fontSize: 13,
-                        ),
-                      ),
+                  ? _EmptyEpgNotice(
+                      hasChannel: ch != null,
+                      hasAnyEpg: controller.epgProgramCount > 0,
+                      isMatched: ch != null &&
+                          controller.matchedEpgIdFor(ch) != null,
+                      onConfigureEpg: onConfigureEpg,
                     )
                   : ListView.builder(
                       itemCount: programs.length,
-                      padding: const EdgeInsets.all(8),
+                      padding: const EdgeInsets.all(10),
                       itemBuilder: (context, idx) {
                         final prog = programs[idx];
                         final status = prog.statusAt(nowUtc);
@@ -155,9 +156,13 @@ class EpgCatchupDrawer extends StatelessWidget {
                             activeCatchup.epgChannelId == prog.epgChannelId;
 
                         return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          padding: const EdgeInsets.symmetric(vertical: 2.5),
                           child: FocusableCard(
-                            isSelected: isPlayingThis,
+                            autofocus: status == ProgramStatus.live && !isEmbedded,
+                            isSelected: isPlayingThis ||
+                                (status == ProgramStatus.live &&
+                                    activeCatchup == null),
+                            enableScale: false,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
                               vertical: 10,
@@ -173,64 +178,84 @@ class EpgCatchupDrawer extends StatelessWidget {
                                 controller.playback.returnToLive();
                               }
                             },
-                            child: Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                SizedBox(
-                                  width: 48,
-                                  child: Text(
-                                    _fmtClock(prog.startUtc),
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: status == ProgramStatus.live
-                                          ? AppTheme.liveRed
-                                          : AppTheme.textSecondary,
+                                Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 48,
+                                      child: Text(
+                                        _fmtClock(prog.startUtc),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: status == ProgramStatus.live
+                                              ? AppTheme.liveRed
+                                              : AppTheme.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            prog.title,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: status ==
+                                                          ProgramStatus.live ||
+                                                      isPlayingThis
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: status ==
+                                                      ProgramStatus.upcoming
+                                                  ? AppTheme.textMuted
+                                                  : AppTheme.textPrimary,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          if (prog.description.isNotEmpty) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              prog.description,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: AppTheme.textMuted,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    _ProgramBadge(
+                                      status: status,
+                                      canCatchup: canCatchup,
+                                      isPlayingThis: isPlayingThis,
+                                    ),
+                                  ],
+                                ),
+                                if (status == ProgramStatus.live) ...[
+                                  const SizedBox(height: 7),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(2),
+                                    child: LinearProgressIndicator(
+                                      value: prog.progressAt(nowUtc),
+                                      minHeight: 3,
+                                      backgroundColor: AppTheme.border,
+                                      valueColor:
+                                          const AlwaysStoppedAnimation<Color>(
+                                        AppTheme.liveRed,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        prog.title,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: status ==
-                                                      ProgramStatus.live ||
-                                                  isPlayingThis
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                          color: status ==
-                                                  ProgramStatus.upcoming
-                                              ? AppTheme.textMuted
-                                              : AppTheme.textPrimary,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      if (prog.description.isNotEmpty) ...[
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          prog.description,
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: AppTheme.textMuted,
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                _ProgramBadge(
-                                  status: status,
-                                  canCatchup: canCatchup,
-                                  isPlayingThis: isPlayingThis,
-                                ),
+                                ],
                               ],
                             ),
                           ),
@@ -245,12 +270,91 @@ class EpgCatchupDrawer extends StatelessWidget {
       return ColoredBox(color: AppTheme.surface, child: body);
     }
     return Container(
-      width: 360,
-      decoration: BoxDecoration(
-        color: AppTheme.surface.withValues(alpha: 0.94),
-        border: const Border(left: BorderSide(color: AppTheme.border)),
+      width: 380,
+      decoration: const BoxDecoration(
+        color: AppTheme.overlayBackdrop,
+        border: Border(left: BorderSide(color: AppTheme.border)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black54,
+            blurRadius: 28,
+            offset: Offset(-8, 0),
+          ),
+        ],
       ),
       child: SafeArea(child: body),
+    );
+  }
+}
+
+class _EmptyEpgNotice extends StatelessWidget {
+  const _EmptyEpgNotice({
+    required this.hasChannel,
+    required this.hasAnyEpg,
+    required this.isMatched,
+    this.onConfigureEpg,
+  });
+
+  final bool hasChannel;
+  final bool hasAnyEpg;
+  final bool isMatched;
+  final VoidCallback? onConfigureEpg;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = !hasChannel
+        ? '暂无选中频道'
+        : !hasAnyEpg
+            ? '当前订阅未绑定 EPG 节目单'
+            : !isMatched
+                ? '该频道暂未匹配到 XMLTV 条目'
+                : '当日暂无节目数据';
+    final subtitle = !hasAnyEpg
+        ? 'IPTV Manager v2 默认专注纯局域网稳定转发，不抓取外网 EPG；如需节目单可在订阅编辑中绑定外部 XMLTV 地址。'
+        : '可以尝试切换日期或重新同步订阅。';
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.event_note_outlined,
+              size: 36,
+              color: AppTheme.textMuted,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              subtitle,
+              style: const TextStyle(
+                fontSize: 11.5,
+                height: 1.5,
+                color: AppTheme.textMuted,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            if (!hasAnyEpg && onConfigureEpg != null) ...[
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                onPressed: onConfigureEpg,
+                icon: const Icon(Icons.link_rounded, size: 16),
+                label: const Text('去配置 EPG 地址'),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -285,17 +389,17 @@ class _ProgramBadge extends StatelessWidget {
 
   Widget _pill(String text, Color color) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(5),
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
       child: Text(
         text,
         style: TextStyle(
           fontSize: 10,
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w700,
           color: color,
         ),
       ),

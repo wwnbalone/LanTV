@@ -20,7 +20,13 @@ class IptvPlaybackController extends ChangeNotifier {
     this.enableWakelock = true,
   }) {
     _sub = engine.stateStream.listen((state) {
+      final prevError = _engineState.errorMessage;
       _engineState = state;
+      final isNewError =
+          state.errorMessage.isNotEmpty && state.errorMessage != prevError;
+      if (isNewError && _shouldAutoFailover()) {
+        unawaited(_performAutoFailover());
+      }
       notifyListeners();
     });
   }
@@ -43,6 +49,8 @@ class IptvPlaybackController extends ChangeNotifier {
   bool _isDemoPlayback = false;
   String _statusNotice = '';
   bool _disposed = false;
+  Set<int> _triedSourceIndices = {};
+  bool _isFailovering = false;
 
   EngineState get engineState => _engineState;
   Subscription? get subscription => _subscription;
@@ -94,10 +102,62 @@ class IptvPlaybackController extends ChangeNotifier {
     return lower.contains('.m3u8') && _engineState.duration > Duration.zero;
   }
 
+  void clearStatusNotice() {
+    if (_statusNotice.isEmpty) return;
+    _statusNotice = '';
+    notifyListeners();
+  }
+
   void updateSettings(AppSettings settings) {
+    final ratioChanged = settings.defaultAspectRatio != _settings.defaultAspectRatio;
     _settings = settings;
+    if (ratioChanged) {
+      _aspectRatioMode = settings.defaultAspectRatio;
+    }
     engine.applySettings(settings, mode: _mode);
     notifyListeners();
+  }
+
+  bool _shouldAutoFailover() {
+    if (_isFailovering || _isDemoPlayback || _disposed) return false;
+    if (!_settings.autoFailover || _mode != PlaybackMode.live) return false;
+    final ch = _currentChannel;
+    if (ch == null || ch.sources.length <= 1) return false;
+    return _triedSourceIndices.length < ch.sources.length;
+  }
+
+  Future<void> _performAutoFailover() async {
+    final sub = _subscription;
+    final ch = _currentChannel;
+    if (sub == null || ch == null || ch.sources.length <= 1) return;
+    final prevIdx = _activeSourceIndex;
+    _triedSourceIndices.add(prevIdx);
+
+    int? nextIdx;
+    for (var offset = 1; offset < ch.sources.length; offset++) {
+      final candidate = (prevIdx + offset) % ch.sources.length;
+      if (!_triedSourceIndices.contains(candidate)) {
+        nextIdx = candidate;
+        break;
+      }
+    }
+    if (nextIdx == null) return;
+
+    final prevTag = ch.sources[prevIdx].displayTag;
+    final nextTag = ch.sources[nextIdx].displayTag;
+    _isFailovering = true;
+    try {
+      await playLive(
+        subscription: sub,
+        channel: ch,
+        sourceIndex: nextIdx,
+        preserveTried: true,
+      );
+      _statusNotice = '$prevTag 暂不可用，已自动切换至 $nextTag';
+      notifyListeners();
+    } finally {
+      _isFailovering = false;
+    }
   }
 
   void toggleDiagnostics() {
@@ -125,6 +185,7 @@ class IptvPlaybackController extends ChangeNotifier {
     required Subscription subscription,
     required Channel channel,
     int? sourceIndex,
+    bool preserveTried = false,
   }) async {
     _subscription = subscription;
     _currentChannel = channel;
@@ -135,6 +196,7 @@ class IptvPlaybackController extends ChangeNotifier {
 
     if (channel.sources.isEmpty) {
       _activeResolvedUrl = '';
+      _triedSourceIndices = {};
       _statusNotice = '该频道没有可用播放线路';
       notifyListeners();
       return;
@@ -142,6 +204,11 @@ class IptvPlaybackController extends ChangeNotifier {
 
     _activeSourceIndex =
         (sourceIndex ?? channel.preferredSourceIndex).clamp(0, channel.sources.length - 1);
+    if (preserveTried) {
+      _triedSourceIndices.add(_activeSourceIndex);
+    } else {
+      _triedSourceIndices = {_activeSourceIndex};
+    }
     final src = channel.sources[_activeSourceIndex];
     final adapter = RegionRegistry.byId(subscription.regionId);
     final resolvedUrl = adapter.rewriteLiveUrl(src.url, subscription.relayConfig);
@@ -153,7 +220,10 @@ class IptvPlaybackController extends ChangeNotifier {
     );
 
     _activeResolvedUrl = resolvedUrl;
-    _statusNotice = subscription.isDemo ? '演示模式 · 实际请求地址已生成（离线未连接转发网关）' : '';
+    if (!preserveTried) {
+      _statusNotice =
+          subscription.isDemo ? '演示模式 · 实际请求地址已生成（离线未连接转发网关）' : '';
+    }
     notifyListeners();
 
     await _enableScreenWake(true);

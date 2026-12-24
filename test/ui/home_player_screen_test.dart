@@ -99,9 +99,11 @@ void main() {
     expect(appController.errorBanner, isEmpty);
     expect(appController.allChannels, isNotEmpty,
         reason: 'syncStatus=${appController.syncStatus}, subs=${appController.subscriptions.length}, active=${appController.activeSubscription?.id}, isSyncing=${appController.isSyncing}');
-    expect(find.textContaining('离线演示 · 直播模式'), findsOneWidget);
+    expect(find.textContaining('离线演示 · 纯直播模式'), findsOneWidget);
 
-    // Open channel drawer via keyboard 'L'
+    final firstChannelName = appController.playback.currentChannel?.name;
+
+    // Open dual-pane channel drawer via keyboard 'L'
     await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
     await tester.pumpAndSettle();
     expect(find.text('BRTV 北京卫视 4K'), findsOneWidget);
@@ -111,21 +113,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(appController.playback.currentChannel?.name, 'BRTV 北京卫视 4K');
 
-    // Open EPG drawer via 'E' and pick yesterday's catchup program
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    // Close drawer and recall previous channel via Backspace
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('昨天'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
     await tester.pumpAndSettle();
-    expect(find.text('回看').first, findsOneWidget);
+    expect(appController.playback.currentChannel?.name, firstChannelName);
 
-    await tester.tap(find.text('回看').last);
+    // Toggle favorite via 'F'
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.pumpAndSettle();
-    expect(appController.playback.mode, PlaybackMode.catchup);
-    expect(appController.playback.activeResolvedUrl, contains('playseek='));
-    expect(find.text('返回直播'), findsOneWidget);
+    expect(appController.allChannels.first.isFavorite, isTrue);
+
+    // Open quality switcher via 'Q'
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
+    await tester.pumpAndSettle();
+    expect(find.text('切换画质与线路'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    // Enter Cinema Hub via 'H'
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.pumpAndSettle();
+    expect(find.text('频道墙'), findsWidgets);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.pumpAndSettle();
   });
 
-  testWidgets('compact phone layout shows bottom tabs (频道 / 节目单 / 管理)', (tester) async {
+  testWidgets('compact phone layout shows full-screen welcome when empty and 3 bottom tabs with channels', (tester) async {
     tester.view.physicalSize = const Size(420, 840);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() => tester.view.resetPhysicalSize());
@@ -144,8 +159,17 @@ void main() {
     );
     await tester.pump();
 
+    expect(find.text('载入北京联通演示源'), findsOneWidget);
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.text('直播'), findsWidgets);
     expect(find.text('频道'), findsOneWidget);
-    expect(find.text('节目单 / 回看'), findsOneWidget);
-    expect(find.text('管理'), findsOneWidget);
+    expect(find.text('更多'), findsOneWidget);
   });
 }

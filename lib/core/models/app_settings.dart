@@ -15,6 +15,10 @@ class AppSettings {
     this.defaultRegionId = 'beijing_unicom',
     this.defaultVolume = 100.0,
     this.resumeLastChannel = true,
+    this.mergeQualityVariants = true,
+    this.autoFailover = true,
+    this.defaultAspectRatio = AspectRatioMode.fit,
+    this.mouseWheelVolume = true,
   });
 
   final HwdecMode hwdecMode;
@@ -27,6 +31,10 @@ class AppSettings {
   final String defaultRegionId;
   final double defaultVolume;
   final bool resumeLastChannel;
+  final bool mergeQualityVariants;
+  final bool autoFailover;
+  final AspectRatioMode defaultAspectRatio;
+  final bool mouseWheelVolume;
 
   AppSettings copyWith({
     HwdecMode? hwdecMode,
@@ -40,6 +48,10 @@ class AppSettings {
     String? defaultRegionId,
     double? defaultVolume,
     bool? resumeLastChannel,
+    bool? mergeQualityVariants,
+    bool? autoFailover,
+    AspectRatioMode? defaultAspectRatio,
+    bool? mouseWheelVolume,
   }) {
     return AppSettings(
       hwdecMode: hwdecMode ?? this.hwdecMode,
@@ -53,6 +65,10 @@ class AppSettings {
       defaultRegionId: defaultRegionId ?? this.defaultRegionId,
       defaultVolume: defaultVolume ?? this.defaultVolume,
       resumeLastChannel: resumeLastChannel ?? this.resumeLastChannel,
+      mergeQualityVariants: mergeQualityVariants ?? this.mergeQualityVariants,
+      autoFailover: autoFailover ?? this.autoFailover,
+      defaultAspectRatio: defaultAspectRatio ?? this.defaultAspectRatio,
+      mouseWheelVolume: mouseWheelVolume ?? this.mouseWheelVolume,
     );
   }
 
@@ -67,9 +83,14 @@ class AppSettings {
         'defaultRegionId': defaultRegionId,
         'defaultVolume': defaultVolume,
         'resumeLastChannel': resumeLastChannel,
+        'mergeQualityVariants': mergeQualityVariants,
+        'autoFailover': autoFailover,
+        'defaultAspectRatio': defaultAspectRatio.name,
+        'mouseWheelVolume': mouseWheelVolume,
       };
 
   factory AppSettings.fromMap(Map<String, dynamic> map) {
+    final rawRatio = map['defaultAspectRatio'] as String?;
     return AppSettings(
       hwdecMode: HwdecMode.fromName(map['hwdecMode'] as String?),
       deinterlaceMode:
@@ -83,6 +104,13 @@ class AppSettings {
       defaultRegionId: (map['defaultRegionId'] as String?) ?? 'beijing_unicom',
       defaultVolume: (map['defaultVolume'] as num?)?.toDouble() ?? 100.0,
       resumeLastChannel: (map['resumeLastChannel'] as bool?) ?? true,
+      mergeQualityVariants: (map['mergeQualityVariants'] as bool?) ?? true,
+      autoFailover: (map['autoFailover'] as bool?) ?? true,
+      defaultAspectRatio: AspectRatioMode.values.firstWhere(
+        (e) => e.name == rawRatio,
+        orElse: () => AspectRatioMode.fit,
+      ),
+      mouseWheelVolume: (map['mouseWheelVolume'] as bool?) ?? true,
     );
   }
 

@@ -73,5 +73,66 @@ CCTV-1,http://192.168.1.1:5140/rtp/239.3.1.1:8000\$超清#http://192.168.1.1:514
       expect(parsed.channels[0].sources[1].label, '标清');
       expect(parsed.channels[1].groupTitle, '北京台');
     });
+
+    test('extracts station name and quality tags without emptying CCTV 4K', () {
+      final q1 = M3uParser.extractStationAndQuality('BRTV北京卫视 · 4K HDR');
+      expect(q1.station, 'BRTV北京卫视');
+      expect(q1.qualityTag, '4K HDR');
+      expect(q1.height, 2160);
+      expect(q1.range, 'HDR');
+
+      final q2 = M3uParser.extractStationAndQuality('北京体育 · 1080P · 线路 2');
+      expect(q2.station, '北京体育');
+      expect(q2.qualityTag, '1080P');
+      expect(q2.lineSuffix, '线路 2');
+
+      final q3 = M3uParser.extractStationAndQuality('湖南卫视 [4K SDR]');
+      expect(q3.station, '湖南卫视');
+      expect(q3.qualityTag, '4K SDR');
+
+      final q4 = M3uParser.extractStationAndQuality('CCTV 4K');
+      expect(q4.station, 'CCTV 4K');
+      expect(q4.hasQuality, isFalse);
+    });
+
+    test('merges lan-only-v2 multi-quality M3U entries when mergeQualityVariants=true', () {
+      const m3u = '''
+#EXTM3U
+#EXTINF:-1 tvg-id="bjcu-1" tvg-name="BRTV北京卫视 · 1080P" group-title="卫视",BRTV北京卫视 · 1080P
+http://192.168.2.1:5000/live/111111111111111111111111.ts
+#EXTINF:-1 tvg-id="bjcu-2" tvg-name="BRTV北京卫视 · 4K SDR" group-title="卫视",BRTV北京卫视 · 4K SDR
+http://192.168.2.1:5000/live/222222222222222222222222.ts
+#EXTINF:-1 tvg-id="bjcu-3" tvg-name="BRTV北京卫视 · 4K HDR" group-title="卫视",BRTV北京卫视 · 4K HDR
+http://192.168.2.1:5000/live/333333333333333333333333.ts
+#EXTINF:-1 tvg-id="bjcu-4" tvg-name="CCTV-3综艺 · 1080P" group-title="央视",CCTV-3综艺 · 1080P
+http://192.168.2.1:5000/live/444444444444444444444444.ts
+''';
+      final merged = M3uParser.parse(m3u, mergeQualityVariants: true);
+      expect(merged.channels.length, 2);
+      expect(merged.channels[0].name, 'BRTV北京卫视');
+      expect(merged.channels[0].sources.map((s) => s.qualityTag).toList(), [
+        '4K HDR',
+        '4K SDR',
+        '1080P',
+      ]);
+
+      final flat = M3uParser.parse(m3u, mergeQualityVariants: false);
+      expect(flat.channels.length, 4);
+    });
+
+    test('parses iptv_manager v1 3-column TXT format (group,name,url)', () {
+      const txt = '''
+央视,CCTV-1,http://192.168.2.1:5000/live/cctv1.m3u8
+卫视,湖南卫视 [4K HDR],http://192.168.2.1:5000/live/hunan-4k.m3u8
+卫视,湖南卫视,http://192.168.2.1:5000/live/hunan-hd.m3u8
+''';
+      final parsed = M3uParser.parse(txt);
+      expect(parsed.channels.length, 3);
+      expect(parsed.channels[0].groupTitle, '央视');
+      expect(parsed.channels[0].name, 'CCTV-1');
+      expect(parsed.channels[0].sources.single.url, 'http://192.168.2.1:5000/live/cctv1.m3u8');
+      expect(parsed.channels[1].groupTitle, '卫视');
+      expect(parsed.channels[1].name, '湖南卫视 [4K HDR]');
+    });
   });
 }

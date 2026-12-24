@@ -7,6 +7,7 @@ import '../../core/models/channel.dart';
 import '../../core/models/epg_program.dart';
 import '../../core/models/subscription.dart';
 import '../../core/network/config_backup_service.dart';
+import '../../core/network/lan_probe_service.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/player/iptv_playback_controller.dart';
 import '../../data/db/app_database.dart';
@@ -33,19 +34,27 @@ class AppController extends ChangeNotifier {
   bool _platformIsTv = false;
   bool _initialized = false;
   bool _isSyncing = false;
+  bool _isProbingServer = false;
   String _syncStatus = '';
   String _errorBanner = '';
+  String _epgWarning = '';
+  LanProbeResult? _activeServerStatus;
 
   List<Subscription> _subscriptions = [];
   Subscription? _activeSubscription;
   List<String> _groups = [];
   String _selectedGroup = '全部';
+  String _qualityFilter = 'all';
   String _searchQuery = '';
   List<Channel> _allChannels = [];
   List<Channel> _filteredChannels = [];
+  List<Channel> _recentChannels = [];
+  Channel? _previousChannel;
+  Map<String, int> _groupCounts = {};
   Map<int, String> _matchedEpgIds = {};
   Map<String, EpgProgram> _currentPrograms = {};
 
+  Channel? _guideChannel;
   DateTime _selectedEpgDate = _todayLocal();
   List<EpgProgram> _selectedChannelPrograms = [];
   bool _isLoadingDayEpg = false;
@@ -53,18 +62,31 @@ class AppController extends ChangeNotifier {
 
   bool get initialized => _initialized;
   bool get isSyncing => _isSyncing;
+  bool get isProbingServer => _isProbingServer;
   String get syncStatus => _syncStatus;
   String get errorBanner => _errorBanner;
+  String get epgWarning => _epgWarning;
+  LanProbeResult? get activeServerStatus => _activeServerStatus;
   AppSettings get settings => _settings;
   bool get isTvMode => _settings.tvModeOverride ?? _platformIsTv;
 
   List<Subscription> get subscriptions => _subscriptions;
   Subscription? get activeSubscription => _activeSubscription;
-  List<String> get groups => ['全部', '收藏', ..._groups];
+  List<String> get groups => [
+        '全部',
+        '收藏',
+        if (_recentChannels.isNotEmpty) '最近',
+        ..._groups,
+      ];
   String get selectedGroup => _selectedGroup;
+  String get qualityFilter => _qualityFilter;
   String get searchQuery => _searchQuery;
   List<Channel> get allChannels => _allChannels;
   List<Channel> get filteredChannels => _filteredChannels;
+  List<Channel> get recentChannels => _recentChannels;
+  Channel? get previousChannel => _previousChannel;
+  Map<String, int> get groupCounts => _groupCounts;
+  Channel? get guideChannel => _guideChannel ?? playback.currentChannel ?? (_allChannels.isNotEmpty ? _allChannels.first : null);
   DateTime get selectedEpgDate => _selectedEpgDate;
   List<EpgProgram> get selectedChannelPrograms => _selectedChannelPrograms;
   bool get isLoadingDayEpg => _isLoadingDayEpg;
@@ -107,12 +129,34 @@ class AppController extends ChangeNotifier {
         }
       }
       await playChannel(initial);
+      if (!active.isDemo) {
+        unawaited(probeActiveServer());
+      }
     }
   }
 
   void clearError() {
     _errorBanner = '';
+    _epgWarning = '';
     notifyListeners();
+  }
+
+  Future<void> probeActiveServer() async {
+    final active = _activeSubscription;
+    if (active == null || active.isDemo) {
+      _activeServerStatus = null;
+      notifyListeners();
+      return;
+    }
+    _isProbingServer = true;
+    notifyListeners();
+    try {
+      _activeServerStatus =
+          await subscriptionRepo.probeService.probeRelay(active.relayConfig);
+    } finally {
+      _isProbingServer = false;
+      notifyListeners();
+    }
   }
 
   Future<void> reloadSubscriptions() async {
@@ -128,9 +172,12 @@ class AppController extends ChangeNotifier {
       _groups = [];
       _allChannels = [];
       _filteredChannels = [];
+      _recentChannels = [];
+      _groupCounts = {};
       _matchedEpgIds = {};
       _currentPrograms = {};
       _selectedChannelPrograms = [];
+      _guideChannel = null;
       _epgProgramCount = 0;
       return;
     }
@@ -144,19 +191,46 @@ class AppController extends ChangeNotifier {
       subId,
       _matchedEpgIds.values,
     );
+    await _reloadRecentChannels(subId);
+    _recomputeGroupCounts();
     _applyChannelFilter();
     await _loadSelectedChannelDayEpg();
   }
 
+  Future<void> _reloadRecentChannels(int subId) async {
+    final ids = await subscriptionRepo.getRecentChannelIds(subId, limit: 10);
+    final byId = {for (final ch in _allChannels) if (ch.id != null) ch.id!: ch};
+    _recentChannels = [
+      for (final id in ids)
+        if (byId.containsKey(id)) byId[id]!,
+    ];
+  }
+
+  void _recomputeGroupCounts() {
+    final counts = <String, int>{
+      '全部': _allChannels.length,
+      '收藏': _allChannels.where((c) => c.isFavorite).length,
+      '最近': _recentChannels.length,
+    };
+    for (final ch in _allChannels) {
+      counts[ch.groupTitle] = (counts[ch.groupTitle] ?? 0) + 1;
+    }
+    _groupCounts = counts;
+  }
+
   void _applyChannelFilter() {
     final query = _searchQuery.trim().toLowerCase();
-    _filteredChannels = _allChannels.where((ch) {
+    final sourceList = _selectedGroup == '最近' ? _recentChannels : _allChannels;
+    _filteredChannels = sourceList.where((ch) {
       if (_selectedGroup == '收藏' && !ch.isFavorite) return false;
       if (_selectedGroup != '全部' &&
           _selectedGroup != '收藏' &&
+          _selectedGroup != '最近' &&
           ch.groupTitle != _selectedGroup) {
         return false;
       }
+      if (_qualityFilter == 'uhd' && !ch.isUhd) return false;
+      if (_qualityFilter == 'multi' && !ch.hasMultipleQualities) return false;
       if (query.isNotEmpty) {
         final hitName = ch.name.toLowerCase().contains(query);
         final hitTvg = ch.tvgName.toLowerCase().contains(query);
@@ -173,9 +247,21 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setQualityFilter(String filter) {
+    _qualityFilter = filter;
+    _applyChannelFilter();
+    notifyListeners();
+  }
+
   void setSearchQuery(String query) {
     _searchQuery = query;
     _applyChannelFilter();
+    notifyListeners();
+  }
+
+  Future<void> selectGuideChannel(Channel channel) async {
+    _guideChannel = channel;
+    await _loadSelectedChannelDayEpg(targetChannel: channel);
     notifyListeners();
   }
 
@@ -197,9 +283,11 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _loadSelectedChannelDayEpg() async {
+  Future<void> _loadSelectedChannelDayEpg({Channel? targetChannel}) async {
     final active = _activeSubscription;
-    final current = playback.currentChannel ??
+    final current = targetChannel ??
+        _guideChannel ??
+        playback.currentChannel ??
         (_allChannels.isNotEmpty ? _allChannels.first : null);
     if (active == null || active.id == null || current == null || current.id == null) {
       _selectedChannelPrograms = [];
@@ -227,6 +315,11 @@ class AppController extends ChangeNotifier {
   Future<void> playChannel(Channel channel, {int? sourceIndex}) async {
     final active = _activeSubscription;
     if (active == null) return;
+    final prev = playback.currentChannel;
+    if (prev != null && prev.id != channel.id) {
+      _previousChannel = prev;
+    }
+    _guideChannel = channel;
     await playback.playLive(
       subscription: active,
       channel: channel,
@@ -234,12 +327,29 @@ class AppController extends ChangeNotifier {
     );
     if (active.id != null && channel.id != null) {
       await subscriptionRepo.recordWatch(active.id!, channel.id!);
+      await _reloadRecentChannels(active.id!);
+      _recomputeGroupCounts();
+      if (_selectedGroup == '最近') _applyChannelFilter();
     }
     if (channel.name.isNotEmpty) {
       unawaited(PlatformBridge.setWindowTitle('LanTV · ${channel.name}'));
     }
-    await _loadSelectedChannelDayEpg();
+    await _loadSelectedChannelDayEpg(targetChannel: channel);
     notifyListeners();
+  }
+
+  /// Toggles instantly back to the previously watched channel (`Backspace` / `P`).
+  Future<bool> switchToPreviousChannel() async {
+    final target = _previousChannel;
+    if (target == null) return false;
+    await playChannel(target);
+    return true;
+  }
+
+  Future<void> saveDefaultVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 100.0);
+    _settings = _settings.copyWith(defaultVolume: clamped);
+    await settingsRepo.save(_settings);
   }
 
   Future<void> playRelativeChannel(int delta) async {
@@ -282,6 +392,7 @@ class AppController extends ChangeNotifier {
     if (idx >= 0) {
       final updated = channel.copyWith(isFavorite: !channel.isFavorite);
       _allChannels[idx] = updated;
+      _recomputeGroupCounts();
       _applyChannelFilter();
       notifyListeners();
     }
@@ -326,6 +437,7 @@ class AppController extends ChangeNotifier {
     _isSyncing = true;
     _syncStatus = '正在保存订阅...';
     _errorBanner = '';
+    _epgWarning = '';
     notifyListeners();
     try {
       final savedId = await subscriptionRepo.save(
@@ -336,16 +448,21 @@ class AppController extends ChangeNotifier {
       }
       final saved = subscription.copyWith(id: savedId, isActive: activate);
       if (syncNow) {
-        _syncStatus = '正在拉取播放列表与流式解析 EPG...';
+        _syncStatus = '正在拉取频道目录与节目单...';
         notifyListeners();
         await subscriptionRepo.syncSubscription(
           saved,
           epgRetentionDays: _settings.epgRetentionDays,
+          mergeQualityVariants: _settings.mergeQualityVariants,
+          onEpgWarning: (w) => _epgWarning = w,
         );
       }
       await reloadSubscriptions();
       if (activate && _allChannels.isNotEmpty) {
         await playChannel(_allChannels.first);
+      }
+      if (activate && !saved.isDemo) {
+        unawaited(probeActiveServer());
       }
       _syncStatus = '同步完成';
     } catch (e) {
@@ -360,11 +477,14 @@ class AppController extends ChangeNotifier {
   Future<void> activateSubscription(int subscriptionId) async {
     await subscriptionRepo.setActive(subscriptionId);
     _selectedGroup = '全部';
+    _qualityFilter = 'all';
     _searchQuery = '';
+    _epgWarning = '';
     await reloadSubscriptions();
     if (_allChannels.isNotEmpty) {
       await playChannel(_allChannels.first);
     }
+    unawaited(probeActiveServer());
   }
 
   Future<void> syncActiveSubscription() async {
@@ -379,10 +499,14 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> updateSettings(AppSettings next) async {
+    final mergeChanged = next.mergeQualityVariants != _settings.mergeQualityVariants;
     _settings = next;
     await settingsRepo.save(next);
     playback.updateSettings(next);
     notifyListeners();
+    if (mergeChanged && _activeSubscription != null && !_activeSubscription!.isDemo) {
+      unawaited(syncActiveSubscription().catchError((_) {}));
+    }
   }
 
   Future<void> clearCurrentEpg() async {

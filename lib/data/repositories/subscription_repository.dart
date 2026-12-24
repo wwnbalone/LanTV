@@ -7,11 +7,13 @@ import '../../core/models/epg_program.dart';
 import '../../core/models/relay_config.dart';
 import '../../core/models/subscription.dart';
 import '../../core/network/lan_probe_service.dart';
+import '../../core/parsers/iptv_manager_catalog_parser.dart';
 import '../../core/parsers/m3u_parser.dart';
 import '../../core/regions/region_registry.dart';
 import '../db/app_database.dart';
 
-ParsedPlaylist _parsePlaylistIsolate(String raw) => M3uParser.parse(raw);
+ParsedPlaylist _parsePlaylistIsolate((String raw, bool mergeQualityVariants) args) =>
+    M3uParser.parse(args.$1, mergeQualityVariants: args.$2);
 
 /// Coordinates playlist syncing, background isolate parsing, EPG sync, and favorites.
 class SubscriptionRepository {
@@ -44,11 +46,14 @@ class SubscriptionRepository {
   Future<void> delete(int subscriptionId) =>
       db.deleteSubscription(subscriptionId);
 
-  /// Syncs a subscription's playlist (in a background isolate) and optionally its EPG.
+  /// Syncs a subscription's playlist (in a background isolate or via `/catalog.json`)
+  /// and optionally its EPG (non-fatal if EPG fails).
   Future<Subscription> syncSubscription(
     Subscription subscription, {
     bool syncEpg = true,
     int epgRetentionDays = 8,
+    bool mergeQualityVariants = true,
+    void Function(String warning)? onEpgWarning,
   }) async {
     if (subscription.isDemo || subscription.url.startsWith('demo://')) {
       return _syncDemoSubscription(
@@ -58,13 +63,36 @@ class SubscriptionRepository {
       );
     }
 
-    final rawContent = await probeService.fetchPlaylistContent(
-      subscription.url,
-      userAgent: subscription.userAgent,
-    );
-    final parsed = await compute(_parsePlaylistIsolate, rawContent);
-
+    ParsedPlaylist? parsed;
     final subId = subscription.id ?? await db.insertSubscription(subscription);
+    final urlTrimmed = subscription.url.trim();
+    final catalogCandidate = _deriveCatalogUrl(subscription, urlTrimmed);
+
+    if (catalogCandidate != null) {
+      final catalogJson = await probeService.fetchCatalogJson(
+        catalogCandidate,
+        userAgent: subscription.userAgent,
+      );
+      if (catalogJson != null) {
+        parsed = IptvManagerCatalogParser.parse(
+          catalogJson,
+          subscriptionId: subId,
+          mergeQualityVariants: mergeQualityVariants,
+        );
+      }
+    }
+
+    if (parsed == null) {
+      final rawContent = await probeService.fetchPlaylistContent(
+        urlTrimmed,
+        userAgent: subscription.userAgent,
+      );
+      parsed = await compute(
+        _parsePlaylistIsolate,
+        (rawContent, mergeQualityVariants),
+      );
+    }
+
     final effectiveEpgUrl = subscription.epgUrl.trim().isNotEmpty
         ? subscription.epgUrl.trim()
         : parsed.epgUrl.trim();
@@ -81,18 +109,42 @@ class SubscriptionRepository {
 
     if (syncEpg && effectiveEpgUrl.isNotEmpty) {
       final adapter = RegionRegistry.byId(subscription.regionId);
-      await epgSyncService.syncFromUrl(
-        subscriptionId: subId,
-        url: effectiveEpgUrl,
-        adapter: adapter,
-        userAgent: effectiveUa,
-        retentionDays: epgRetentionDays,
-      );
+      try {
+        await epgSyncService.syncFromUrl(
+          subscriptionId: subId,
+          url: effectiveEpgUrl,
+          adapter: adapter,
+          userAgent: effectiveUa,
+          retentionDays: epgRetentionDays,
+        );
+      } catch (e) {
+        onEpgWarning?.call('频道已同步，但节目单加载失败：$e');
+      }
     }
 
     final updated = (await db.getSubscriptions())
         .firstWhere((s) => s.id == subId, orElse: () => subscription);
     return updated;
+  }
+
+  String? _deriveCatalogUrl(Subscription subscription, String rawUrl) {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return null;
+    }
+    if (uri.path.endsWith('/catalog.json')) {
+      return rawUrl;
+    }
+    if (subscription.relayConfig.relayType != RelayType.iptvManager) {
+      return null;
+    }
+    final isKnownPlaylist =
+        uri.path.endsWith('/playlist.m3u') || uri.path.endsWith('/playlist.txt');
+    if (!isKnownPlaylist) return null;
+    final catalogUri = uri.replace(
+      path: uri.path.replaceFirst(RegExp(r'/playlist\.(m3u|txt)$'), '/catalog.json'),
+    );
+    return catalogUri.toString();
   }
 
   /// Creates (or refreshes) the offline Beijing Unicom demo subscription.
@@ -210,6 +262,9 @@ class SubscriptionRepository {
 
   Future<int?> getLastWatchedChannelId(int subscriptionId) =>
       db.getLastWatchedChannelId(subscriptionId);
+
+  Future<List<int>> getRecentChannelIds(int subscriptionId, {int limit = 12}) =>
+      db.getRecentChannelIds(subscriptionId, limit: limit);
 
   Future<void> clearEpg(int subscriptionId) =>
       db.clearEpgForSubscription(subscriptionId);

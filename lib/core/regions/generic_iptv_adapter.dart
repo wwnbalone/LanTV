@@ -26,6 +26,30 @@ class GenericIptvAdapter extends RegionAdapter {
 
   @override
   List<SubscriptionTemplate> quickTemplates() => [
+        const SubscriptionTemplate(
+          id: 'generic_iptv_manager_v2',
+          title: 'IPTV Manager v2 局域网版 (192.168.2.1:5000)',
+          description: '直连局域网 /live/<id>.ts 与 /catalog.json，零公网依赖',
+          playlistUrl: 'http://192.168.2.1:5000/playlist.m3u',
+          epgUrl: '',
+          defaultRelayConfig: RelayConfig(
+            relayType: RelayType.iptvManager,
+            baseUrl: 'http://192.168.2.1:5000',
+            timezoneMode: CatchupTimezoneMode.utcPlus8,
+          ),
+        ),
+        const SubscriptionTemplate(
+          id: 'generic_iptv_manager_v1',
+          title: 'IPTV Manager v1 聚合版 (:5000 快速模式)',
+          description: '连接聚合版快速订阅与内置 EPG',
+          playlistUrl: 'http://192.168.2.1:5000/playlist.m3u?fast=1',
+          epgUrl: 'http://192.168.2.1:5000/epg.xml',
+          defaultRelayConfig: RelayConfig(
+            relayType: RelayType.iptvManager,
+            baseUrl: 'http://192.168.2.1:5000',
+            timezoneMode: CatchupTimezoneMode.utcPlus8,
+          ),
+        ),
         SubscriptionTemplate(
           id: 'generic_rtp2httpd',
           title: 'rtp2httpd 内置播放列表',
@@ -52,7 +76,10 @@ class GenericIptvAdapter extends RegionAdapter {
   String rewriteLiveUrl(String rawUrl, RelayConfig relay) {
     final (clean, _) = M3uParser.splitSourceLabel(rawUrl);
     if (clean.isEmpty) return clean;
-    if (relay.relayType == RelayType.direct) return clean;
+    if (relay.relayType == RelayType.direct ||
+        relay.relayType == RelayType.iptvManager) {
+      return clean;
+    }
 
     final baseUri = relay.baseUri;
     if (baseUri == null) return clean;
@@ -104,8 +131,11 @@ class GenericIptvAdapter extends RegionAdapter {
     required RelayConfig relay,
   }) {
     final rewrittenLive = rewriteLiveUrl(source.url, relay);
-    final rawTemplate = channel.catchupSource.trim();
-    final rewrittenTemplate = rawTemplate.isNotEmpty &&
+    final rawTemplate = source.catchupSource.trim().isNotEmpty
+        ? source.catchupSource.trim()
+        : channel.catchupSource.trim();
+    final rewrittenTemplate = relay.relayType != RelayType.iptvManager &&
+            rawTemplate.isNotEmpty &&
             !rawTemplate.startsWith('?') &&
             !rawTemplate.startsWith('&')
         ? rewriteLiveUrl(rawTemplate, relay)
@@ -135,6 +165,10 @@ class GenericIptvAdapter extends RegionAdapter {
     if (ua.isEmpty) {
       ua = 'LanTV/1.0';
     }
+    if (relay.relayType == RelayType.iptvManager) {
+      headers['User-Agent'] = ua;
+      return headers;
+    }
     if (relay.injectR2hTimezoneUa && relay.relayType == RelayType.rtp2httpd) {
       final tzTag =
           relay.timezoneMode == CatchupTimezoneMode.utc ? 'TZ/UTC' : 'TZ/UTC+8';
@@ -154,8 +188,16 @@ class GenericIptvAdapter extends RegionAdapter {
   String normalizeChannelNameForEpg(String name) {
     var s = name.toUpperCase().trim();
     s = s.replaceAll(RegExp(r'[\s\-_·•()（）\[\]【】]'), '');
+    // Strip compound quality/route tokens before generic tokens so e.g. `4K SDR`
+    // does not leave a stray `R` after stripping `SD`.
     s = s.replaceAll(
-      RegExp(r'(ULTRAHD|UHD|FHD|HD|SD|4K|8K|HDR|50FPS|25FPS|高清|超清|标清|测试)'),
+      RegExp(
+        r'(HDR10\+?|HDR|SDR|4320P|2160P|1440P|1080P\d*|1080I\d*|720P\d*|576[PI]\d*|线路\d+|源\d+)',
+      ),
+      '',
+    );
+    s = s.replaceAll(
+      RegExp(r'(ULTRAHD|UHD|FHD|HD|SD|4K|8K|50FPS|25FPS|高清|超清|标清|测试)'),
       '',
     );
     return s;

@@ -88,6 +88,30 @@ class BeijingUnicomAdapter extends GenericIptvAdapter {
 
   @override
   List<SubscriptionTemplate> quickTemplates() => [
+        const SubscriptionTemplate(
+          id: 'bj_unicom_iptv_manager_v2',
+          title: 'IPTV Manager v2 局域网版 (192.168.2.1:5000)',
+          description: '适配 lan-only-v2，自动识别 /catalog.json 并合并同台 4K/1080P 画质',
+          playlistUrl: 'http://192.168.2.1:5000/playlist.m3u',
+          epgUrl: '',
+          defaultRelayConfig: RelayConfig(
+            relayType: RelayType.iptvManager,
+            baseUrl: 'http://192.168.2.1:5000',
+            timezoneMode: CatchupTimezoneMode.utcPlus8,
+          ),
+        ),
+        const SubscriptionTemplate(
+          id: 'bj_unicom_iptv_manager_v1',
+          title: 'IPTV Manager v1 聚合版 (:5000 快速模式)',
+          description: '连接聚合版快速订阅（?fast=1）并同步内置 XMLTV EPG',
+          playlistUrl: 'http://192.168.2.1:5000/playlist.m3u?fast=1',
+          epgUrl: 'http://192.168.2.1:5000/epg.xml',
+          defaultRelayConfig: RelayConfig(
+            relayType: RelayType.iptvManager,
+            baseUrl: 'http://192.168.2.1:5000',
+            timezoneMode: CatchupTimezoneMode.utcPlus8,
+          ),
+        ),
         SubscriptionTemplate(
           id: 'bj_unicom_rtp2httpd_local',
           title: '局域网 rtp2httpd 直连列表（推荐）',
@@ -144,12 +168,25 @@ class BeijingUnicomAdapter extends GenericIptvAdapter {
     required RelayConfig relay,
   }) {
     final rewrittenLive = rewriteLiveUrl(source.url, relay);
-    var rawTemplate = channel.catchupSource.trim();
+    var rawTemplate = source.catchupSource.trim().isNotEmpty
+        ? source.catchupSource.trim()
+        : channel.catchupSource.trim();
     if (rawTemplate.isEmpty) {
       rawTemplate = source.url;
     }
 
     final (cleanTemplate, _) = M3uParser.splitSourceLabel(rawTemplate);
+    if (relay.relayType == RelayType.iptvManager) {
+      return CatchupTemplateResolver.resolve(
+        liveUrl: rewrittenLive,
+        catchupMode: channel.catchupMode,
+        catchupSource: cleanTemplate,
+        startUtc: startUtc,
+        endUtc: endUtc,
+        timezoneMode: relay.timezoneMode,
+        seekOffsetSeconds: relay.seekOffsetSeconds,
+      );
+    }
     String preparedTemplate;
     switch (relay.catchupProtocol) {
       case CatchupProtocol.followM3u:

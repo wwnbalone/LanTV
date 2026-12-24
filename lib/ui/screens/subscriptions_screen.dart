@@ -7,10 +7,18 @@ import '../../core/network/lan_probe_service.dart';
 import '../../core/regions/region_registry.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
+import '../widgets/focusable_card.dart';
+import '../widgets/quality_badge.dart';
 
-/// Subscription manager and Beijing Unicom Quick Setup Wizard.
+/// Subscription & LAN gateway manager supporting both standalone route and
+/// embedded cinema hub shell.
 class SubscriptionsScreen extends StatefulWidget {
-  const SubscriptionsScreen({super.key});
+  const SubscriptionsScreen({
+    super.key,
+    this.embedded = false,
+  });
+
+  final bool embedded;
 
   @override
   State<SubscriptionsScreen> createState() => _SubscriptionsScreenState();
@@ -19,11 +27,15 @@ class SubscriptionsScreen extends StatefulWidget {
 class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
   final LanProbeService _probe = LanProbeService();
 
-  Future<void> _openEditor([Subscription? existing]) async {
+  Future<void> _openEditor([
+    Subscription? existing,
+    Subscription? preset,
+  ]) async {
     final saved = await showDialog<bool>(
       context: context,
       builder: (_) => _SubscriptionEditorDialog(
         existing: existing,
+        preset: preset,
         probeService: _probe,
       ),
     );
@@ -34,167 +46,401 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     }
   }
 
+  void _quickConnectPreset(RelayType relayType, String baseUrl, String name,
+      String playlistUrl, String epgUrl) {
+    _openEditor(
+      null,
+      Subscription(
+        name: name,
+        url: playlistUrl,
+        epgUrl: epgUrl,
+        regionId: 'beijing_unicom',
+        relayConfig: RelayConfig(
+          relayType: relayType,
+          baseUrl: baseUrl,
+          timezoneMode: CatchupTimezoneMode.utcPlus8,
+        ),
+        isActive: true,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
     final subs = app.subscriptions;
+    final active = app.activeSubscription;
+    final probe = app.activeServerStatus;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('订阅源与区域配置'),
-        actions: [
-          TextButton.icon(
-            onPressed: app.isSyncing ? null : app.loadDemoBeijingUnicom,
-            icon: const Icon(Icons.auto_awesome, size: 18),
-            label: const Text('载入北京联通演示源'),
+    final content = Column(
+      children: [
+        if (app.isSyncing)
+          const LinearProgressIndicator(
+            backgroundColor: AppTheme.surface,
+            color: AppTheme.accent,
           ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openEditor(),
-        icon: const Icon(Icons.add),
-        label: const Text('添加订阅'),
-      ),
-      body: Column(
-        children: [
-          if (app.isSyncing)
-            LinearProgressIndicator(
-              backgroundColor: AppTheme.surface,
-              color: AppTheme.accent,
-            ),
-          if (app.errorBanner.isNotEmpty)
-            MaterialBanner(
-              content: Text(app.errorBanner),
-              backgroundColor: AppTheme.liveRed.withValues(alpha: 0.16),
-              actions: [
-                TextButton(
-                  onPressed: app.clearError,
-                  child: const Text('关闭'),
-                ),
-              ],
-            ),
-          Expanded(
-            child: subs.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.router_outlined,
-                            size: 48,
-                            color: AppTheme.textMuted,
-                          ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            '尚未添加任何局域网 IPTV 订阅',
-                            style: TextStyle(color: AppTheme.textSecondary),
-                          ),
-                          const SizedBox(height: 16),
-                          FilledButton.icon(
-                            onPressed: () => _openEditor(),
-                            icon: const Icon(Icons.add),
-                            label: const Text('使用北京联通向导添加'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-                    itemCount: subs.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (context, idx) {
-                      final sub = subs[idx];
-                      final region = RegionRegistry.byId(sub.regionId);
-                      return Card(
-                        child: ListTile(
-                          leading: Icon(
-                            sub.isActive
-                                ? Icons.check_circle_rounded
-                                : Icons.live_tv_outlined,
-                            color: sub.isActive
-                                ? AppTheme.accent
-                                : AppTheme.textMuted,
-                          ),
-                          title: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  sub.name,
-                                  style: const TextStyle(fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                              if (sub.isDemo)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.accentSoft,
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: const Text(
-                                    '演示',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: AppTheme.accent,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          subtitle: Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              '${region.displayName} · ${sub.relayConfig.relayType.name} (${sub.relayConfig.baseUrl})\n'
-                              '频道: ${sub.channelCount} · 回看时区: ${sub.relayConfig.timezoneMode.displayName}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppTheme.textSecondary,
-                                height: 1.4,
+        if (app.errorBanner.isNotEmpty)
+          MaterialBanner(
+            content: Text(app.errorBanner),
+            backgroundColor: AppTheme.liveRedSoft,
+            actions: [
+              TextButton(
+                onPressed: app.clearError,
+                child: const Text('关闭'),
+              ),
+            ],
+          ),
+        Expanded(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 980),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(22, 22, 22, 88),
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '订阅与网关',
+                              style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.textPrimary,
                               ),
                             ),
-                          ),
-                          isThreeLine: true,
-                          onTap: sub.id == null
-                              ? null
-                              : () => app.activateSubscription(sub.id!),
-                          trailing: Wrap(
-                            spacing: 4,
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.refresh_rounded),
-                                tooltip: '立即同步',
-                                onPressed: app.isSyncing
-                                    ? null
-                                    : () => app.saveAndSyncSubscription(
-                                          sub,
-                                          activate: sub.isActive,
-                                        ),
+                            SizedBox(height: 3),
+                            Text(
+                              '管理 IPTV Manager (v2/v1)、rtp2httpd 与 udpxy 订阅源',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: AppTheme.textMuted,
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.edit_outlined),
-                                tooltip: '编辑',
-                                onPressed: () => _openEditor(sub),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline),
-                                color: AppTheme.liveRed,
-                                tooltip: '删除',
-                                onPressed: sub.id == null
-                                    ? null
-                                    : () => app.deleteSubscription(sub.id!),
-                              ),
-                            ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      FilledButton.icon(
+                        onPressed: () => _openEditor(),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('手动添加'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+
+                  // Active server live status card
+                  if (active != null) ...[
+                    _ActiveServerCard(
+                      subscription: active,
+                      probe: probe,
+                      isProbing: app.isProbingServer,
+                      isSyncing: app.isSyncing,
+                      onProbe: app.probeActiveServer,
+                      onSync: app.syncActiveSubscription,
+                      onEdit: () => _openEditor(active),
+                    ),
+                    const SizedBox(height: 22),
+                  ],
+
+                  // Quick connect cards
+                  const Text(
+                    '快速接入模板',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  LayoutBuilder(
+                    builder: (_, c) {
+                      final cols = c.maxWidth >= 700 ? 2 : 1;
+                      final cards = [
+                        _QuickPresetCard(
+                          icon: Icons.lan_rounded,
+                          iconColor: AppTheme.accent,
+                          title: 'IPTV Manager v2（局域网版）',
+                          subtitle:
+                              '192.168.2.1:5000 · 自动识别 /catalog.json 并合并多画质',
+                          onTap: () => _quickConnectPreset(
+                            RelayType.iptvManager,
+                            'http://192.168.2.1:5000',
+                            'IPTV Manager v2 局域网',
+                            'http://192.168.2.1:5000/playlist.m3u',
+                            '',
                           ),
                         ),
+                        _QuickPresetCard(
+                          icon: Icons.hub_rounded,
+                          iconColor: AppTheme.hdCyan,
+                          title: 'IPTV Manager v1（聚合版）',
+                          subtitle:
+                              '192.168.2.1:5000 · 快速订阅（?fast=1）与内置 EPG',
+                          onTap: () => _quickConnectPreset(
+                            RelayType.iptvManager,
+                            'http://192.168.2.1:5000',
+                            'IPTV Manager v1 聚合源',
+                            'http://192.168.2.1:5000/playlist.m3u?fast=1',
+                            'http://192.168.2.1:5000/epg.xml',
+                          ),
+                        ),
+                        _QuickPresetCard(
+                          icon: Icons.router_rounded,
+                          iconColor: AppTheme.uhdGold,
+                          title: '北京联通 rtp2httpd / udpxy',
+                          subtitle: '支持组播转单播、FCC 快速切台与多线自动容灾',
+                          onTap: () => _quickConnectPreset(
+                            RelayType.rtp2httpd,
+                            'http://192.168.1.1:5140',
+                            '北京联通家庭 IPTV',
+                            'http://192.168.1.1:5140/playlist.m3u',
+                            'http://192.168.1.1:5140/epg.xml.gz',
+                          ),
+                        ),
+                        _QuickPresetCard(
+                          icon: Icons.auto_awesome_rounded,
+                          iconColor: AppTheme.catchupGreen,
+                          title: '载入北京联通演示源（离线）',
+                          subtitle: '无需内网网关，立即体验频道墙、多画质切换与极速换台',
+                          onTap: app.isSyncing
+                              ? null
+                              : app.loadDemoBeijingUnicom,
+                        ),
+                      ];
+
+                      if (cols == 1) {
+                        return Column(
+                          children: [
+                            for (var i = 0; i < cards.length; i++) ...[
+                              cards[i],
+                              if (i < cards.length - 1)
+                                const SizedBox(height: 10),
+                            ],
+                          ],
+                        );
+                      }
+
+                      return Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: cards[0]),
+                              const SizedBox(width: 12),
+                              Expanded(child: cards[1]),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(child: cards[2]),
+                              const SizedBox(width: 12),
+                              Expanded(child: cards[3]),
+                            ],
+                          ),
+                        ],
                       );
                     },
                   ),
+
+                  const SizedBox(height: 24),
+                  const Text(
+                    '已保存的订阅',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  if (subs.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(28),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfaceElevated,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppTheme.borderSubtle),
+                      ),
+                      child: const Column(
+                        children: [
+                          Icon(
+                            Icons.playlist_add_rounded,
+                            size: 40,
+                            color: AppTheme.textMuted,
+                          ),
+                          SizedBox(height: 10),
+                          Text(
+                            '尚未添加任何订阅，点击上方模板即可快速接入',
+                            style: TextStyle(color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    for (final sub in subs) ...[
+                      _SavedSubscriptionCard(
+                        subscription: sub,
+                        isSyncing: app.isSyncing,
+                        onActivate: sub.id == null
+                            ? null
+                            : () => app.activateSubscription(sub.id!),
+                        onSync: () => app.saveAndSyncSubscription(
+                          sub,
+                          activate: sub.isActive,
+                        ),
+                        onEdit: () => _openEditor(sub),
+                        onDelete: sub.id == null
+                            ? null
+                            : () => app.deleteSubscription(sub.id!),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    if (widget.embedded) {
+      return ColoredBox(color: AppTheme.bg, child: content);
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('订阅与网关')),
+      body: content,
+    );
+  }
+}
+
+class _ActiveServerCard extends StatelessWidget {
+  const _ActiveServerCard({
+    required this.subscription,
+    required this.probe,
+    required this.isProbing,
+    required this.isSyncing,
+    required this.onProbe,
+    required this.onSync,
+    required this.onEdit,
+  });
+
+  final Subscription subscription;
+  final LanProbeResult? probe;
+  final bool isProbing;
+  final bool isSyncing;
+  final VoidCallback onProbe;
+  final VoidCallback onSync;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDemo = subscription.isDemo;
+    final online = isDemo ? true : (probe?.reachable ?? true);
+    final warn = isDemo || (probe != null && probe!.reachable && !probe!.isReady);
+    final badgeText = isDemo
+        ? '离线演示'
+        : isProbing
+            ? '探测中...'
+            : probe == null
+                ? subscription.relayConfig.relayType.shortLabel
+                : probe!.reachable
+                    ? (probe!.isReady
+                        ? '${probe!.serverKindLabel} · ${probe!.latencyMs} ms'
+                        : '服务未就绪')
+                    : '连接异常';
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: const LinearGradient(
+          colors: [Color(0xFF122034), Color(0xFF0E1420)],
+        ),
+        border: Border.all(color: AppTheme.accent.withValues(alpha: 0.3)),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 14,
+        runSpacing: 12,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ServerStatusPill(
+                    label: badgeText,
+                    isOnline: online,
+                    isWarning: warn,
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    '当前激活',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppTheme.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                subscription.name,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${subscription.channelCount} 个频道 · ${subscription.url}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+              if (probe != null && probe!.message.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(
+                  probe!.message,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: probe!.reachable && probe!.isReady
+                        ? AppTheme.onlineGreen
+                        : AppTheme.warnAmber,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (!isDemo)
+                OutlinedButton.icon(
+                  onPressed: isProbing ? null : onProbe,
+                  icon: const Icon(Icons.network_check_rounded, size: 17),
+                  label: const Text('探测状态'),
+                ),
+              OutlinedButton.icon(
+                onPressed: onEdit,
+                icon: const Icon(Icons.edit_outlined, size: 17),
+                label: const Text('编辑'),
+              ),
+              FilledButton.icon(
+                onPressed: isSyncing ? null : onSync,
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+                label: const Text('立即同步'),
+              ),
+            ],
           ),
         ],
       ),
@@ -202,13 +448,208 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
   }
 }
 
+class _QuickPresetCard extends StatelessWidget {
+  const _QuickPresetCard({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    required this.subtitle,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String subtitle;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return FocusableCard(
+      backgroundColor: AppTheme.surfaceElevated,
+      borderColor: AppTheme.borderSubtle,
+      borderRadius: 14,
+      padding: const EdgeInsets.all(16),
+      onPressed: onTap,
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: iconColor.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, color: iconColor, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppTheme.textMuted,
+                    height: 1.35,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const Icon(
+            Icons.chevron_right_rounded,
+            color: AppTheme.textMuted,
+            size: 20,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SavedSubscriptionCard extends StatelessWidget {
+  const _SavedSubscriptionCard({
+    required this.subscription,
+    required this.isSyncing,
+    this.onActivate,
+    required this.onSync,
+    required this.onEdit,
+    this.onDelete,
+  });
+
+  final Subscription subscription;
+  final bool isSyncing;
+  final VoidCallback? onActivate;
+  final VoidCallback onSync;
+  final VoidCallback onEdit;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final region = RegionRegistry.byId(subscription.regionId);
+    final syncedAt = subscription.lastSyncedAt?.toLocal();
+    final syncText = syncedAt == null
+        ? '未同步'
+        : '${syncedAt.month}/${syncedAt.day} ${syncedAt.hour.toString().padLeft(2, '0')}:${syncedAt.minute.toString().padLeft(2, '0')}';
+
+    return FocusableCard(
+      isSelected: subscription.isActive,
+      backgroundColor: AppTheme.surfaceElevated,
+      borderColor: AppTheme.borderSubtle,
+      borderRadius: 14,
+      enableScale: false,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      onPressed: onActivate,
+      child: Row(
+        children: [
+          Icon(
+            subscription.isActive
+                ? Icons.check_circle_rounded
+                : Icons.live_tv_outlined,
+            color: subscription.isActive ? AppTheme.accent : AppTheme.textMuted,
+            size: 22,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        subscription.name,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surface,
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: Text(
+                        subscription.isDemo
+                            ? '演示'
+                            : subscription.relayConfig.relayType.shortLabel,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${region.displayName} · ${subscription.channelCount} 台 · 上次同步 $syncText',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded, size: 19),
+            tooltip: '立即同步',
+            onPressed: isSyncing ? null : onSync,
+          ),
+          IconButton(
+            icon: const Icon(Icons.edit_outlined, size: 19),
+            tooltip: '编辑',
+            onPressed: onEdit,
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline_rounded, size: 19),
+            color: AppTheme.liveRed,
+            tooltip: '删除',
+            onPressed: onDelete,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Streamlined two-section editor:
+/// 1. Essentials: Service type pills, gateway URL with auto-probe & auto-fill, name, URL, optional EPG
+/// 2. Advanced (collapsed by default): region, catchup protocol, timezone, offset, token, UA, host rewrite
 class _SubscriptionEditorDialog extends StatefulWidget {
   const _SubscriptionEditorDialog({
     this.existing,
+    this.preset,
     required this.probeService,
   });
 
   final Subscription? existing;
+  final Subscription? preset;
   final LanProbeService probeService;
 
   @override
@@ -241,18 +682,19 @@ class _SubscriptionEditorDialogState extends State<_SubscriptionEditorDialog> {
   @override
   void initState() {
     super.initState();
-    final e = widget.existing;
+    final e = widget.existing ?? widget.preset;
     _regionId = e?.regionId ?? 'beijing_unicom';
-    final relay = e?.relayConfig ?? RegionRegistry.byId(_regionId).defaultRelayConfig();
-    _nameCtrl = TextEditingController(
-      text: e?.name ?? '北京联通家庭 IPTV',
-    );
+    final relay = e?.relayConfig ??
+        const RelayConfig(
+          relayType: RelayType.iptvManager,
+          baseUrl: 'http://192.168.2.1:5000',
+          timezoneMode: CatchupTimezoneMode.utcPlus8,
+        );
+    _nameCtrl = TextEditingController(text: e?.name ?? 'IPTV Manager 局域网');
     _urlCtrl = TextEditingController(
-      text: e?.url ?? 'http://192.168.1.1:5140/playlist.m3u',
+      text: e?.url ?? 'http://192.168.2.1:5000/playlist.m3u',
     );
-    _epgCtrl = TextEditingController(
-      text: e?.epgUrl ?? 'http://192.168.1.1:5140/epg.xml.gz',
-    );
+    _epgCtrl = TextEditingController(text: e?.epgUrl ?? '');
     _baseUrlCtrl = TextEditingController(text: relay.baseUrl);
     _tokenCtrl = TextEditingController(text: relay.r2hToken);
     _uaCtrl = TextEditingController(text: e?.userAgent ?? '');
@@ -287,19 +729,31 @@ class _SubscriptionEditorDialogState extends State<_SubscriptionEditorDialog> {
         rewritePlaceholderHosts: const ['iptv.local', 'udpxy.local'],
       );
 
-  Future<void> _testConnection() async {
+  Future<void> _testAndAutofill() async {
     setState(() {
       _testing = true;
-      _probeText = '正在探测局域网转发网关...';
+      _probeText = '正在探测服务网关 /health ...';
     });
     final res = await widget.probeService.probeRelay(_buildRelay());
     if (!mounted) return;
     setState(() {
       _testing = false;
-      _probeOk = res.reachable;
+      _probeOk = res.reachable && res.isReady;
       _probeText = res.message;
-      if (res.detectedPlaylistUrl != null && _urlCtrl.text.trim().isEmpty) {
+      if (res.detectedPlaylistUrl != null &&
+          res.detectedPlaylistUrl!.isNotEmpty) {
         _urlCtrl.text = res.detectedPlaylistUrl!;
+      }
+      if (res.detectedEpgUrl != null) {
+        _epgCtrl.text = res.detectedEpgUrl!;
+      }
+      if (res.serverKind == 'iptv_manager_v2' ||
+          res.serverKind == 'iptv_manager_v1') {
+        _relayType = RelayType.iptvManager;
+        if (_nameCtrl.text.trim().isEmpty ||
+            _nameCtrl.text.startsWith('IPTV Manager')) {
+          _nameCtrl.text = res.serverKindLabel;
+        }
       }
     });
   }
@@ -335,13 +789,12 @@ class _SubscriptionEditorDialogState extends State<_SubscriptionEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final adapter = RegionRegistry.byId(_regionId);
-    final templates = adapter.quickTemplates();
+    final isIptvManager = _relayType == RelayType.iptvManager;
 
     return AlertDialog(
-      title: Text(widget.existing == null ? '添加局域网 IPTV 订阅' : '编辑订阅与转发规则'),
+      title: Text(widget.existing == null ? '配置 IPTV 服务' : '编辑订阅与网关'),
       content: SizedBox(
-        width: 560,
+        width: 580,
         child: SingleChildScrollView(
           child: Form(
             key: _formKey,
@@ -349,55 +802,93 @@ class _SubscriptionEditorDialogState extends State<_SubscriptionEditorDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                DropdownButtonFormField<String>(
-                  initialValue: _regionId,
-                  decoration: const InputDecoration(labelText: '区域运营商预设'),
-                  items: RegionRegistry.all
-                      .map(
-                        (r) => DropdownMenuItem(
-                          value: r.regionId,
-                          child: Text(r.displayName),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v == null) return;
-                    final next = RegionRegistry.byId(v).defaultRelayConfig();
-                    setState(() {
-                      _regionId = v;
-                      _relayType = next.relayType;
-                      _timezoneMode = next.timezoneMode;
-                    });
-                  },
-                ),
-                const SizedBox(height: 10),
                 const Text(
-                  '快速模板',
+                  '服务类型',
                   style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
-                  children: templates.map((t) {
-                    return ActionChip(
-                      label: Text(t.title, style: const TextStyle(fontSize: 11)),
-                      onPressed: () {
+                  children: RelayType.values.map((t) {
+                    final selected = t == _relayType;
+                    return ChoiceChip(
+                      label: Text(t.shortLabel),
+                      selected: selected,
+                      onSelected: (_) {
                         setState(() {
-                          _nameCtrl.text = t.title;
-                          _urlCtrl.text = t.playlistUrl;
-                          _epgCtrl.text = t.epgUrl;
-                          _relayType = t.defaultRelayConfig.relayType;
-                          _baseUrlCtrl.text = t.defaultRelayConfig.baseUrl;
-                          _catchupProtocol = t.defaultRelayConfig.catchupProtocol;
-                          _timezoneMode = t.defaultRelayConfig.timezoneMode;
-                          _forceRewriteProxyHost =
-                              t.defaultRelayConfig.forceRewriteProxyHost;
+                          _relayType = t;
+                          if (t == RelayType.iptvManager &&
+                              _baseUrlCtrl.text.contains(':5140')) {
+                            _baseUrlCtrl.text = 'http://192.168.2.1:5000';
+                            _urlCtrl.text =
+                                'http://192.168.2.1:5000/playlist.m3u';
+                          } else if (t == RelayType.rtp2httpd &&
+                              _baseUrlCtrl.text.contains(':5000')) {
+                            _baseUrlCtrl.text = 'http://192.168.1.1:5140';
+                            _urlCtrl.text =
+                                'http://192.168.1.1:5140/playlist.m3u';
+                          }
                         });
                       },
+                      labelStyle: TextStyle(
+                        fontSize: 12,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected
+                            ? AppTheme.accent
+                            : AppTheme.textSecondary,
+                      ),
                     );
                   }).toList(),
                 ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _baseUrlCtrl,
+                        decoration: InputDecoration(
+                          labelText: '服务网关地址',
+                          hintText: isIptvManager
+                              ? 'http://192.168.2.1:5000'
+                              : 'http://192.168.1.1:5140',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: _testing ? null : _testAndAutofill,
+                      icon: const Icon(Icons.radar_rounded, size: 18),
+                      label: Text(_testing ? '探测中' : '自动探测'),
+                    ),
+                  ],
+                ),
+                if (_probeText.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _probeOk
+                          ? AppTheme.onlineGreenSoft
+                          : AppTheme.liveRedSoft,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      _probeText,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _probeOk
+                            ? AppTheme.onlineGreen
+                            : AppTheme.warnAmber,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _nameCtrl,
@@ -409,137 +900,75 @@ class _SubscriptionEditorDialogState extends State<_SubscriptionEditorDialog> {
                 TextFormField(
                   controller: _urlCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'M3U / TXT 订阅地址 (支持 http:// 或本地文件路径)',
+                    labelText: '播放列表地址 (M3U / TXT / catalog.json)',
                   ),
                   validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? '请输入订阅地址' : null,
+                      (v == null || v.trim().isEmpty) ? '请输入播放列表地址' : null,
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
                   controller: _epgCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'XMLTV EPG 地址 (可留空自动读取 x-tvg-url)',
+                    labelText: 'XMLTV EPG 地址（可选，留空不影响播放）',
                   ),
                 ),
-                const SizedBox(height: 14),
-                const Divider(),
                 const SizedBox(height: 10),
-                DropdownButtonFormField<RelayType>(
-                  initialValue: _relayType,
-                  decoration: const InputDecoration(labelText: '转发服务类型'),
-                  items: RelayType.values
-                      .map(
-                        (e) => DropdownMenuItem(
-                          value: e,
-                          child: Text(e.displayName),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => _relayType = v);
-                  },
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: _baseUrlCtrl,
-                        decoration: const InputDecoration(
-                          labelText: '局域网转发网关地址',
-                          hintText: 'http://192.168.1.1:5140',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.tonalIcon(
-                      onPressed: _testing ? null : _testConnection,
-                      icon: const Icon(Icons.network_check, size: 18),
-                      label: const Text('测试'),
-                    ),
-                  ],
-                ),
-                if (_probeText.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    _probeText,
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(top: 6),
+                  title: const Text(
+                    '高级转发选项',
                     style: TextStyle(
-                      fontSize: 12,
-                      color: _probeOk ? AppTheme.catchupGreen : AppTheme.liveRed,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textSecondary,
                     ),
                   ),
-                ],
-                const SizedBox(height: 10),
-                DropdownButtonFormField<CatchupProtocol>(
-                  initialValue: _catchupProtocol,
-                  decoration: const InputDecoration(labelText: '回看协议策略'),
-                  items: CatchupProtocol.values
-                      .map(
-                        (e) => DropdownMenuItem(
-                          value: e,
-                          child: Text(e.displayName),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => _catchupProtocol = v);
-                  },
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<CatchupTimezoneMode>(
-                  initialValue: _timezoneMode,
-                  decoration: const InputDecoration(labelText: '回看时间时区'),
-                  items: CatchupTimezoneMode.values
-                      .map(
-                        (e) => DropdownMenuItem(
-                          value: e,
-                          child: Text(e.displayName),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => _timezoneMode = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
                   children: [
-                    for (final entry in const [(-28800, '-8h'), (0, '0h'), (28800, '+8h')])
-                      ChoiceChip(
-                        label: Text('回看偏移 ${entry.$2}'),
-                        selected: _seekOffsetSeconds == entry.$1,
-                        onSelected: (_) =>
-                            setState(() => _seekOffsetSeconds = entry.$1),
+                    DropdownButtonFormField<String>(
+                      initialValue: _regionId,
+                      decoration: const InputDecoration(labelText: '区域运营商预设'),
+                      items: RegionRegistry.all
+                          .map(
+                            (r) => DropdownMenuItem(
+                              value: r.regionId,
+                              child: Text(r.displayName),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setState(() => _regionId = v);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: _tokenCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'rtp2httpd r2h-token (IPTV Manager 无需填写)',
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _uaCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '自定义 User-Agent (可选)',
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('强行重写代理主机地址'),
+                      subtitle: const Text('将 M3U 中其他 /rtp/ /rtsp/ 主机统一改为上述网关'),
+                      value: _forceRewriteProxyHost,
+                      onChanged: (v) =>
+                          setState(() => _forceRewriteProxyHost = v),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('注入 rtp2httpd 时区 UA (TZ/UTC+8)'),
+                      value: _injectTzUa,
+                      onChanged: (v) => setState(() => _injectTzUa = v),
+                    ),
                   ],
-                ),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _tokenCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'rtp2httpd r2h-token (可选)',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _uaCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '自定义 User-Agent (可选)',
-                  ),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('强行重写代理主机地址'),
-                  subtitle: const Text('将 M3U 中其他 /rtp/ /rtsp/ 主机统一改为上述网关'),
-                  value: _forceRewriteProxyHost,
-                  onChanged: (v) => setState(() => _forceRewriteProxyHost = v),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('注入 rtp2httpd 时区 User-Agent (TZ/UTC+8)'),
-                  value: _injectTzUa,
-                  onChanged: (v) => setState(() => _injectTzUa = v),
                 ),
               ],
             ),
@@ -561,7 +990,10 @@ class _SubscriptionEditorDialogState extends State<_SubscriptionEditorDialog> {
               ? const SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Color(0xFF04121E),
+                  ),
                 )
               : const Text('保存并同步'),
         ),
