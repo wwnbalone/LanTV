@@ -1509,77 +1509,101 @@ class _DemoVideoPlaceholder extends StatelessWidget {
           colors: [Color(0xFF142236), AppTheme.bg],
         ),
       ),
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 28),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: Container(
-              padding: const EdgeInsets.all(22),
-              decoration: BoxDecoration(
-                color: AppTheme.overlayBackdrop,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.accent, width: 1.2),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isCompact =
+              constraints.maxHeight < 280 || constraints.maxWidth < 520;
+          return Center(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.symmetric(
+                horizontal: isCompact ? 16 : 28,
+                vertical: isCompact ? 10 : 16,
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Row(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: Container(
+                  padding: EdgeInsets.all(isCompact ? 14 : 22),
+                  decoration: BoxDecoration(
+                    color: AppTheme.overlayBackdrop,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppTheme.accent, width: 1.2),
+                  ),
+                  child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.live_tv_rounded, color: AppTheme.accent),
-                      SizedBox(width: 8),
+                      const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.live_tv_rounded,
+                            color: AppTheme.accent,
+                            size: 18,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            '离线演示 · 纯直播模式',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.accent,
+                            ),
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: isCompact ? 6 : 10),
                       Text(
-                        '离线演示 · 纯直播模式',
+                        '$channelNumber. $channelName',
                         style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.accent,
+                          fontSize: isCompact ? 16 : 19,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.textPrimary,
+                        ),
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (sourceLabel.isNotEmpty) ...[
+                        SizedBox(height: isCompact ? 6 : 8),
+                        QualityBadge(label: sourceLabel),
+                      ],
+                      SizedBox(height: isCompact ? 8 : 12),
+                      Container(
+                        width: double.infinity,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: isCompact ? 6 : 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.5),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: SelectableText(
+                          resolvedUrl,
+                          maxLines: isCompact ? 2 : null,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11,
+                            color: AppTheme.accent,
+                          ),
                         ),
                       ),
+                      if (!isCompact) ...[
+                        const SizedBox(height: 8),
+                        const Text(
+                          'L 双栏频道 · Q 切换画质 · Backspace 上一台 · F 收藏 · H 频道墙大厅',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: AppTheme.textMuted,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  Text(
-                    '$channelNumber. $channelName',
-                    style: const TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.textPrimary,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  if (sourceLabel.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    QualityBadge(label: sourceLabel),
-                  ],
-                  const SizedBox(height: 12),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: SelectableText(
-                      resolvedUrl,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 11,
-                        color: AppTheme.accent,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'L 双栏频道 · Q 切换画质 · Backspace 上一台 · F 收藏 · H 频道墙大厅',
-                    style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
