@@ -1,0 +1,632 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/channel.dart';
+import '../state/app_controller.dart';
+import '../theme/app_theme.dart';
+import 'focusable_card.dart';
+import 'quality_badge.dart';
+import 'quality_switcher_sheet.dart';
+
+/// Android TV 10-foot shell inspired by my-tv-0 and mytv-android:
+/// - Full-bleed live playback straight on launch
+/// - `↑/↓` blind channel zap, `←/→` direct quality switching
+/// - `OK`/`Enter`/`L` dual-pane translucent drawer (Material 3 Expressive)
+/// - Long-press OK / `F` favorite, `0-9` numeric direct jump, top-right clock
+class TvLeanbackShell extends StatefulWidget {
+  const TvLeanbackShell({
+    super.key,
+    required this.app,
+    required this.videoView,
+    required this.showBufferingPill,
+    required this.onOpenSubscriptions,
+    required this.onOpenSettings,
+  });
+
+  final AppController app;
+  final Widget videoView;
+  final bool showBufferingPill;
+  final VoidCallback onOpenSubscriptions;
+  final VoidCallback onOpenSettings;
+
+  @override
+  State<TvLeanbackShell> createState() => _TvLeanbackShellState();
+}
+
+class _TvLeanbackShellState extends State<TvLeanbackShell> {
+  final FocusNode _focusNode = FocusNode();
+
+  bool _drawerOpen = false;
+  bool _showQualityOverlay = false;
+  bool _bannerVisible = true;
+  String _toastMessage = '';
+  String _zapDigits = '';
+  DateTime _now = DateTime.now();
+
+  Timer? _bannerTimer;
+  Timer? _toastTimer;
+  Timer? _zapTimer;
+  Timer? _clockTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _showBannerTemporarily();
+    _clockTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) setState(() => _now = DateTime.now());
+    });
+  }
+
+  @override
+  void dispose() {
+    _bannerTimer?.cancel();
+    _toastTimer?.cancel();
+    _zapTimer?.cancel();
+    _clockTimer?.cancel();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _showBannerTemporarily() {
+    setState(() => _bannerVisible = true);
+    _bannerTimer?.cancel();
+    _bannerTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _bannerVisible = false);
+    });
+  }
+
+  void _showToast(String message) {
+    setState(() => _toastMessage = message);
+    _toastTimer?.cancel();
+    _toastTimer = Timer(const Duration(milliseconds: 2200), () {
+      if (mounted) setState(() => _toastMessage = '');
+    });
+  }
+
+  void _cycleQuality(int delta) {
+    final playback = widget.app.playback;
+    final ch = playback.currentChannel;
+    if (ch == null || ch.sources.isEmpty) return;
+    if (ch.sources.length <= 1) {
+      _showToast('当前仅一路源：${ch.sources.first.displayTag}');
+      return;
+    }
+    final nextIdx =
+        (playback.activeSourceIndex + delta + ch.sources.length) %
+            ch.sources.length;
+    widget.app.switchSourceLine(nextIdx);
+    _showToast('画质已切换：${ch.sources[nextIdx].displayTag}');
+    _showBannerTemporarily();
+  }
+
+  void _handleDigit(String digit) {
+    final next = (_zapDigits + digit).length > 4 ? digit : _zapDigits + digit;
+    setState(() => _zapDigits = next);
+    _zapTimer?.cancel();
+    _zapTimer = Timer(const Duration(milliseconds: 1600), () {
+      final numVal = int.tryParse(_zapDigits);
+      if (mounted) setState(() => _zapDigits = '');
+      if (numVal != null) {
+        widget.app.playChannelByNumber(numVal);
+        _showBannerTemporarily();
+      }
+    });
+  }
+
+  String _clockText() =>
+      '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}';
+
+  KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+
+    if (key == LogicalKeyboardKey.escape ||
+        key == LogicalKeyboardKey.goBack) {
+      if (_showQualityOverlay) {
+        setState(() => _showQualityOverlay = false);
+        return KeyEventResult.handled;
+      }
+      if (_drawerOpen) {
+        setState(() => _drawerOpen = false);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    if (key == LogicalKeyboardKey.keyL) {
+      setState(() => _drawerOpen = !_drawerOpen);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyQ) {
+      setState(() => _showQualityOverlay = !_showQualityOverlay);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyF) {
+      final ch = widget.app.playback.currentChannel;
+      if (ch != null) {
+        final willFav = !ch.isFavorite;
+        widget.app.toggleFavorite(ch);
+        _showToast(willFav ? '已收藏 ${ch.name}' : '已取消收藏 ${ch.name}');
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyS || key == LogicalKeyboardKey.keyM) {
+      widget.onOpenSettings();
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.backspace || key == LogicalKeyboardKey.keyP) {
+      unawaited(widget.app.switchToPreviousChannel());
+      _showBannerTemporarily();
+      return KeyEventResult.handled;
+    }
+
+    // When drawer is closed, D-Pad maps directly to classic TV remote controls.
+    if (!_drawerOpen && !_showQualityOverlay) {
+      if (key == LogicalKeyboardKey.arrowUp) {
+        unawaited(widget.app.playRelativeChannel(-1));
+        _showBannerTemporarily();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowDown) {
+        unawaited(widget.app.playRelativeChannel(1));
+        _showBannerTemporarily();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowLeft) {
+        _cycleQuality(-1);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowRight) {
+        _cycleQuality(1);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.select ||
+          key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        setState(() => _drawerOpen = true);
+        return KeyEventResult.handled;
+      }
+    }
+
+    final digit = _digitFromKey(key);
+    if (digit != null) {
+      _handleDigit(digit);
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  String? _digitFromKey(LogicalKeyboardKey key) {
+    const map = <LogicalKeyboardKey, String>{
+      LogicalKeyboardKey.digit0: '0',
+      LogicalKeyboardKey.digit1: '1',
+      LogicalKeyboardKey.digit2: '2',
+      LogicalKeyboardKey.digit3: '3',
+      LogicalKeyboardKey.digit4: '4',
+      LogicalKeyboardKey.digit5: '5',
+      LogicalKeyboardKey.digit6: '6',
+      LogicalKeyboardKey.digit7: '7',
+      LogicalKeyboardKey.digit8: '8',
+      LogicalKeyboardKey.digit9: '9',
+      LogicalKeyboardKey.numpad0: '0',
+      LogicalKeyboardKey.numpad1: '1',
+      LogicalKeyboardKey.numpad2: '2',
+      LogicalKeyboardKey.numpad3: '3',
+      LogicalKeyboardKey.numpad4: '4',
+      LogicalKeyboardKey.numpad5: '5',
+      LogicalKeyboardKey.numpad6: '6',
+      LogicalKeyboardKey.numpad7: '7',
+      LogicalKeyboardKey.numpad8: '8',
+      LogicalKeyboardKey.numpad9: '9',
+    };
+    return map[key];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = widget.app;
+    final playback = app.playback;
+    final ch = playback.currentChannel;
+    final src = playback.activeSource;
+    final epg = ch != null ? app.currentProgramFor(ch) : null;
+
+    return Focus(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _showBannerTemporarily,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              widget.videoView,
+
+              // Top-right minimal clock (my-tv-0)
+              if (app.settings.showTvClock)
+                Positioned(
+                  top: 22,
+                  right: 28,
+                  child: Text(
+                    _clockText(),
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                      shadows: [
+                        Shadow(color: Colors.black54, blurRadius: 8),
+                      ],
+                    ),
+                  ),
+                ),
+
+              // Top-right numeric zap HUD
+              if (_zapDigits.isNotEmpty)
+                Positioned(
+                  top: 62,
+                  right: 28,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.darkColors.overlay,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Text(
+                      _zapDigits,
+                      style: const TextStyle(
+                        fontSize: 38,
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        letterSpacing: 4,
+                      ),
+                    ),
+                  ),
+                ),
+
+              // Top-center quality / favorite toast
+              if (_toastMessage.isNotEmpty)
+                Positioned(
+                  top: 22,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: LiveToastBanner(
+                      message: _toastMessage,
+                      icon: Icons.high_quality_rounded,
+                    ),
+                  ),
+                ),
+
+              if (widget.showBufferingPill)
+                const Center(
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.6,
+                    color: Colors.white,
+                  ),
+                ),
+
+              // Minimal bottom-left channel banner (my-tv-0)
+              if (_bannerVisible && !_drawerOpen && ch != null)
+                Positioned(
+                  left: 28,
+                  bottom: 28,
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 16,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.darkColors.overlay,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          ch.channelNumber.toString().padLeft(2, '0'),
+                          style: TextStyle(
+                            fontSize: 32,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.darkColors.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Flexible(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      ch.name,
+                                      style: const TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (src != null && src.displayTag.isNotEmpty)
+                                    QualityBadge(
+                                      label: src.displayTag,
+                                      onDarkVideo: true,
+                                    ),
+                                  if (ch.isFavorite) ...[
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      Icons.star_rounded,
+                                      size: 16,
+                                      color: AppTheme.darkColors.uhdGold,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (epg != null && epg.title.isNotEmpty) ...[
+                                    Flexible(
+                                      child: Text(
+                                        epg.title,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.white70,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                  ],
+                                  StreamTelemetryPill(
+                                    diagnostics:
+                                        playback.engineState.diagnostics,
+                                    onDarkVideo: true,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+              // OK-key dual-pane Expressive TV drawer
+              if (_drawerOpen) _buildDualPaneDrawer(context, ch),
+
+              if (_showQualityOverlay)
+                Positioned.fill(
+                  child: QualitySwitcherOverlay(
+                    controller: app,
+                    onClose: () {
+                      setState(() => _showQualityOverlay = false);
+                      _focusNode.requestFocus();
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDualPaneDrawer(BuildContext context, Channel? activeChannel) {
+    final app = widget.app;
+    return Positioned(
+      top: 24,
+      bottom: 24,
+      left: 24,
+      child: Container(
+        width: 440,
+        decoration: BoxDecoration(
+          color: AppTheme.darkColors.overlay,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  // Left group rail
+                  Container(
+                    width: 132,
+                    decoration: BoxDecoration(
+                      border: Border(
+                        right: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.10),
+                        ),
+                      ),
+                    ),
+                    child: ListView.builder(
+                      padding: const EdgeInsets.all(10),
+                      itemCount: app.groups.length,
+                      itemBuilder: (context, idx) {
+                        final g = app.groups[idx];
+                        final selected = g == app.selectedGroup;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: FocusableCard(
+                            tvInvertedFocus: false,
+                            isSelected: selected,
+                            borderRadius: 14,
+                            selectedColor: Colors.white.withValues(alpha: 0.18),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            onPressed: () => app.selectGroup(g),
+                            child: Text(
+                              g,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: selected ? Colors.white : Colors.white70,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  // Right channel list
+                  Expanded(
+                    child: ListView.builder(
+                      padding: const EdgeInsets.all(10),
+                      itemCount: app.filteredChannels.length,
+                      itemBuilder: (context, idx) {
+                        final ch = app.filteredChannels[idx];
+                        final isActive = ch.id == activeChannel?.id;
+                        final epg = app.currentProgramFor(ch);
+                        final q = ch.sources.isNotEmpty
+                            ? ch.sources.first.displayTag
+                            : '';
+
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: FocusableCard(
+                            autofocus: isActive,
+                            isSelected: isActive,
+                            tvInvertedFocus: true,
+                            borderRadius: 14,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            onPressed: () async {
+                              await app.playChannel(ch);
+                              if (mounted) {
+                                setState(() => _drawerOpen = false);
+                                _showBannerTemporarily();
+                                _focusNode.requestFocus();
+                              }
+                            },
+                            onLongPress: () {
+                              final willFav = !ch.isFavorite;
+                              app.toggleFavorite(ch);
+                              _showToast(
+                                willFav
+                                    ? '已收藏 ${ch.name}'
+                                    : '已取消收藏 ${ch.name}',
+                              );
+                            },
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${ch.channelNumber.toString().padLeft(2, '0')} ${ch.name}',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: isActive
+                                              ? const Color(0xFF111317)
+                                              : Colors.white,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      if (epg != null && epg.title.isNotEmpty)
+                                        Text(
+                                          epg.title,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: isActive
+                                                ? const Color(0xFF111317)
+                                                    .withValues(alpha: 0.7)
+                                                : Colors.white60,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                if (q.isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    q,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: isActive
+                                          ? const Color(0xFF111317)
+                                              .withValues(alpha: 0.78)
+                                          : AppTheme.darkColors.primary,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.10),
+                  ),
+                ),
+              ),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '↑↓ 换台 · ←→ 切画质',
+                    style: TextStyle(fontSize: 12, color: Colors.white60),
+                  ),
+                  Text(
+                    '长按 OK 收藏 · 0-9 直达',
+                    style: TextStyle(fontSize: 12, color: Colors.white60),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

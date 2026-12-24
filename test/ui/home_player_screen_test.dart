@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lan_iptv_player/app.dart';
@@ -12,6 +11,7 @@ import 'package:lan_iptv_player/data/db/app_database.dart';
 import 'package:lan_iptv_player/data/repositories/settings_repository.dart';
 import 'package:lan_iptv_player/data/repositories/subscription_repository.dart';
 import 'package:lan_iptv_player/ui/state/app_controller.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _StubEngine implements PlayerEngine {
@@ -21,7 +21,10 @@ class _StubEngine implements PlayerEngine {
   @override
   Stream<EngineState> get stateStream => _ctrl.stream;
   @override
-  Future<void> applySettings(AppSettings settings, {PlaybackMode mode = PlaybackMode.live}) async {}
+  Future<void> applySettings(
+    AppSettings settings, {
+    PlaybackMode mode = PlaybackMode.live,
+  }) async {}
   @override
   Widget buildVideoView({required AspectRatioMode aspectRatioMode}) =>
       const ColoredBox(color: Colors.black);
@@ -50,7 +53,7 @@ class _StubEngine implements PlayerEngine {
   Future<void> togglePlayPause() async {}
 }
 
-Future<AppController> _createAppController() async {
+Future<AppController> _createAppController({bool? tvModeOverride}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final db = await AppDatabase.openInMemory();
@@ -58,17 +61,25 @@ Future<AppController> _createAppController() async {
     engine: _StubEngine(),
     enableWakelock: false,
   );
-  return AppController(
+  final app = AppController(
     db: db,
     subscriptionRepo: SubscriptionRepository(db: db),
     settingsRepo: SettingsRepository(prefs),
     playback: playback,
     autoDetectPlatformTv: false,
   );
+  if (tvModeOverride != null) {
+    await app.updateSettings(
+      app.settings.copyWith(tvModeOverride: tvModeOverride),
+    );
+  }
+  return app;
 }
 
 void main() {
-  testWidgets('wide desktop/TV layout loads Beijing Unicom demo, opens drawers, switches channel, and triggers catchup', (tester) async {
+  testWidgets(
+      'desktop workbench loads demo, switches channel, opens Ctrl+K palette, recalls previous, favorites, toggles quality/sidebar/theme',
+      (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() => tester.view.resetPhysicalSize());
@@ -97,25 +108,19 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(appController.errorBanner, isEmpty);
-    expect(appController.allChannels, isNotEmpty,
-        reason: 'syncStatus=${appController.syncStatus}, subs=${appController.subscriptions.length}, active=${appController.activeSubscription?.id}, isSyncing=${appController.isSyncing}');
+    expect(appController.allChannels, isNotEmpty);
     expect(find.textContaining('离线演示 · 纯直播模式'), findsOneWidget);
+    expect(find.text('Ctrl+K'), findsOneWidget);
 
     final firstChannelName = appController.playback.currentChannel?.name;
 
-    // Open dual-pane channel drawer via keyboard 'L'
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
-    await tester.pumpAndSettle();
+    // Right sidebar is visible by default; switch channel directly
     expect(find.text('BRTV 北京卫视 4K'), findsOneWidget);
-
-    // Switch channel
     await tester.tap(find.text('BRTV 北京卫视 4K'));
     await tester.pumpAndSettle();
     expect(appController.playback.currentChannel?.name, 'BRTV 北京卫视 4K');
 
-    // Close drawer and recall previous channel via Backspace
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
+    // Recall previous channel via Backspace
     await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
     await tester.pumpAndSettle();
     expect(appController.playback.currentChannel?.name, firstChannelName);
@@ -125,6 +130,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(appController.allChannels.first.isFavorite, isTrue);
 
+    // Open Command Palette via '/'
+    await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+    await tester.pumpAndSettle();
+    expect(find.text('ESC'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
     // Open quality switcher via 'Q'
     await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
     await tester.pumpAndSettle();
@@ -132,15 +144,22 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
-    // Enter Cinema Hub via 'H'
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    // Collapse and re-expand sidebar via 'L'
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
     await tester.pumpAndSettle();
-    expect(find.text('频道墙'), findsWidgets);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    expect(find.text('BRTV 北京卫视 4K'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
     await tester.pumpAndSettle();
+
+    // Toggle light/dark theme via top bar button
+    await tester.tap(find.byIcon(Icons.light_mode_rounded));
+    await tester.pumpAndSettle();
+    expect(appController.settings.themeModePref, AppThemeModePref.light);
   });
 
-  testWidgets('compact phone layout shows full-screen welcome when empty and 3 bottom tabs with channels', (tester) async {
+  testWidgets(
+      'phone shell shows browse home with 3 M3 tabs, navigates to portrait player and back to mini player',
+      (tester) async {
     tester.view.physicalSize = const Size(420, 840);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() => tester.view.resetPhysicalSize());
@@ -168,8 +187,60 @@ void main() {
     });
     await tester.pumpAndSettle();
 
-    expect(find.text('直播'), findsWidgets);
-    expect(find.text('频道'), findsOneWidget);
-    expect(find.text('更多'), findsOneWidget);
+    expect(find.text('直播'), findsOneWidget);
+    expect(find.text('收藏'), findsWidgets);
+    expect(find.text('我的'), findsOneWidget);
+    expect(find.textContaining('继续观看'), findsOneWidget);
+
+    // Tap a channel to enter portrait player
+    await tester.tap(find.text('BRTV 北京卫视 4K').first);
+    await tester.pumpAndSettle();
+    expect(appController.playback.currentChannel?.name, 'BRTV 北京卫视 4K');
+    expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
+
+    // Return to browse home
+    await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('继续观看 · BRTV 北京卫视 4K'), findsOneWidget);
+  });
+
+  testWidgets(
+      'TV leanback shell opens dual-pane drawer with OK/Enter and switches channel',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController(tvModeOverride: true);
+    addTearDown(() async {
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    // TV opens full-bleed playback; press 'L' to open dual-pane drawer
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+    await tester.pumpAndSettle();
+    expect(find.text('↑↓ 换台 · ←→ 切画质'), findsOneWidget);
+    expect(find.text('长按 OK 收藏 · 0-9 直达'), findsOneWidget);
+
+    // Switch channel from drawer
+    await tester.tap(find.textContaining('BRTV 北京卫视 4K'));
+    await tester.pumpAndSettle();
+    expect(appController.playback.currentChannel?.name, 'BRTV 北京卫视 4K');
   });
 }

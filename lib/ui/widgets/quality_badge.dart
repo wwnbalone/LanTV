@@ -3,58 +3,57 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/playback_state.dart';
 import '../theme/app_theme.dart';
 
-/// Semantic broadcast quality badge (`8K HDR`, `4K HDR`, `4K SDR`, `1080P`, `1080i`).
+/// Restrained tonal broadcast quality pill (`4K HDR`, `4K SDR`, `1080P`, `1080i`).
 class QualityBadge extends StatelessWidget {
   const QualityBadge({
     super.key,
     required this.label,
     this.compact = false,
+    this.onDarkVideo = false,
   });
 
   final String label;
   final bool compact;
+  final bool onDarkVideo;
 
   @override
   Widget build(BuildContext context) {
     final clean = label.trim();
     if (clean.isEmpty) return const SizedBox.shrink();
+    final c = AppTheme.colorsOf(context);
     final upper = clean.toUpperCase();
+    final isUhd = upper.contains('8K') || upper.contains('4K') || upper.contains('UHD');
 
-    Color fg;
-    Color bg;
-    if (upper.contains('8K') || (upper.contains('4K') && upper.contains('HDR'))) {
-      fg = AppTheme.uhdGold;
-      bg = AppTheme.uhdGoldSoft;
-    } else if (upper.contains('4K') || upper.contains('UHD') || upper.contains('1440')) {
-      fg = const Color(0xFFFBBF24);
-      bg = const Color(0x1FFBBF24);
+    final Color bg;
+    final Color fg;
+    if (onDarkVideo) {
+      bg = Colors.white.withValues(alpha: 0.16);
+      fg = isUhd ? const Color(0xFFF3D486) : Colors.white;
+    } else if (isUhd) {
+      bg = c.uhdGold.withValues(alpha: c.isDark ? 0.20 : 0.16);
+      fg = c.uhdGold;
     } else if (upper.contains('1080P')) {
-      fg = AppTheme.hdCyan;
-      bg = AppTheme.hdCyanSoft;
-    } else if (upper.contains('1080I')) {
-      fg = AppTheme.textSecondary;
-      bg = const Color(0x1A94A3B8);
+      bg = c.primaryContainer;
+      fg = c.onPrimaryContainer;
     } else {
-      fg = AppTheme.sdSlate;
-      bg = const Color(0x1494A3B8);
+      bg = c.surfaceHigh;
+      fg = c.onSurfaceVar;
     }
 
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 5 : 7,
-        vertical: compact ? 1.5 : 2.5,
+        horizontal: compact ? 6 : 8,
+        vertical: compact ? 2 : 3,
       ),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: fg.withValues(alpha: 0.45), width: 0.8),
+        borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         clean,
         style: TextStyle(
-          fontSize: compact ? 9.5 : 10.5,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.2,
+          fontSize: compact ? 10 : 11,
+          fontWeight: FontWeight.w600,
           color: fg,
           height: 1.1,
         ),
@@ -65,7 +64,7 @@ class QualityBadge extends StatelessWidget {
   }
 }
 
-/// Live / Catchup broadcast status pill with subtle glowing dot.
+/// Minimal live indicator pill (`LIVE` / `回看`).
 class LiveStatusPill extends StatelessWidget {
   const LiveStatusPill({
     super.key,
@@ -78,15 +77,16 @@ class LiveStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = isCatchup ? AppTheme.catchupGreen : AppTheme.liveRed;
+    final c = AppTheme.colorsOf(context);
+    final dotColor = isCatchup ? c.online : c.live;
     return Container(
       padding: EdgeInsets.symmetric(
         horizontal: compact ? 6 : 8,
         vertical: compact ? 2 : 3.5,
       ),
       decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(6),
+        color: Colors.black.withValues(alpha: 0.56),
+        borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -94,17 +94,18 @@ class LiveStatusPill extends StatelessWidget {
           Container(
             width: compact ? 5 : 6,
             height: compact ? 5 : 6,
-            decoration: const BoxDecoration(
-              color: Colors.white,
+            decoration: BoxDecoration(
+              color: dotColor,
               shape: BoxShape.circle,
             ),
           ),
           SizedBox(width: compact ? 4 : 5),
           Text(
-            isCatchup ? '回看' : '直播',
+            isCatchup ? '回看' : 'LIVE',
             style: TextStyle(
               fontSize: compact ? 10 : 11,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.4,
               color: Colors.white,
               height: 1.05,
             ),
@@ -115,7 +116,7 @@ class LiveStatusPill extends StatelessWidget {
   }
 }
 
-/// Compact badge showing how many quality/route options a channel has.
+/// Subtle tonal count badge for channels with multiple quality options.
 class MultiQualityPill extends StatelessWidget {
   const MultiQualityPill({
     super.key,
@@ -129,25 +130,22 @@ class MultiQualityPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (count <= 1) return const SizedBox.shrink();
+    final c = AppTheme.colorsOf(context);
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 4.5 : 6,
-        vertical: compact ? 1.5 : 2,
+        horizontal: compact ? 5 : 7,
+        vertical: compact ? 1.5 : 2.5,
       ),
       decoration: BoxDecoration(
-        color: AppTheme.accentSoft,
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(
-          color: AppTheme.accent.withValues(alpha: 0.35),
-          width: 0.8,
-        ),
+        color: c.primaryContainer,
+        borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         '$count 档',
         style: TextStyle(
-          fontSize: compact ? 9 : 10,
+          fontSize: compact ? 9.5 : 10.5,
           fontWeight: FontWeight.w600,
-          color: AppTheme.accent,
+          color: c.onPrimaryContainer,
           height: 1.1,
         ),
       ),
@@ -155,7 +153,7 @@ class MultiQualityPill extends StatelessWidget {
   }
 }
 
-/// Compact catchup availability pill.
+/// Subtle catchup pill preserved for legacy compatibility.
 class CatchupBadge extends StatelessWidget {
   const CatchupBadge({super.key, this.compact = false});
 
@@ -163,25 +161,22 @@ class CatchupBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppTheme.colorsOf(context);
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 4.5 : 6,
+        horizontal: compact ? 5 : 7,
         vertical: compact ? 1.5 : 2,
       ),
       decoration: BoxDecoration(
-        color: AppTheme.catchupGreenSoft,
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(
-          color: AppTheme.catchupGreen.withValues(alpha: 0.4),
-          width: 0.8,
-        ),
+        color: c.online.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         '回看',
         style: TextStyle(
-          fontSize: compact ? 9 : 10,
+          fontSize: compact ? 9.5 : 10.5,
           fontWeight: FontWeight.w600,
-          color: AppTheme.catchupGreen,
+          color: c.online,
           height: 1.1,
         ),
       ),
@@ -189,7 +184,7 @@ class CatchupBadge extends StatelessWidget {
   }
 }
 
-/// Compact server connectivity dot + text pill.
+/// Compact server connectivity dot + label pill.
 class ServerStatusPill extends StatelessWidget {
   const ServerStatusPill({
     super.key,
@@ -206,23 +201,18 @@ class ServerStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = !isOnline
-        ? AppTheme.liveRed
+    final c = AppTheme.colorsOf(context);
+    final dotColor = !isOnline
+        ? c.live
         : isWarning
-            ? AppTheme.warnAmber
-            : AppTheme.onlineGreen;
-    final bg = !isOnline
-        ? AppTheme.liveRedSoft
-        : isWarning
-            ? const Color(0x22FBBF24)
-            : AppTheme.onlineGreenSoft;
+            ? c.uhdGold
+            : c.online;
 
     final pill = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: bg,
+        color: c.surfaceContainer,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -230,16 +220,16 @@ class ServerStatusPill extends StatelessWidget {
           Container(
             width: 7,
             height: 7,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
               label,
               style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: c.onSurfaceVar,
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -258,19 +248,21 @@ class ServerStatusPill extends StatelessWidget {
   }
 }
 
-/// Real-time decoded stream telemetry pill (`2160p · 50fps · HEVC · 18.4M`).
-/// Renders nothing until libmpv reports at least one real stream metric.
+/// Clean single-line decoded stream telemetry (`2160p · 50fps · HEVC · 18.4M`).
 class StreamTelemetryPill extends StatelessWidget {
-  const StreamTelemetryPill({super.key, required this.diagnostics});
+  const StreamTelemetryPill({
+    super.key,
+    required this.diagnostics,
+    this.onDarkVideo = false,
+  });
 
   final PlaybackDiagnostics diagnostics;
+  final bool onDarkVideo;
 
   @override
   Widget build(BuildContext context) {
     final parts = <String>[];
-    if (diagnostics.height > 0) {
-      parts.add('${diagnostics.height}p');
-    }
+    if (diagnostics.height > 0) parts.add('${diagnostics.height}p');
     if (diagnostics.fps > 0) {
       final rounded = diagnostics.fps.round();
       parts.add(
@@ -288,30 +280,22 @@ class StreamTelemetryPill extends StatelessWidget {
     }
     if (parts.isEmpty) return const SizedBox.shrink();
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.42),
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: AppTheme.borderStrong, width: 0.7),
+    final c = AppTheme.colorsOf(context);
+    return Text(
+      parts.join(' · '),
+      style: TextStyle(
+        fontFamily: 'monospace',
+        fontSize: 11.5,
+        fontWeight: FontWeight.w500,
+        color: onDarkVideo ? Colors.white.withValues(alpha: 0.78) : c.onSurfaceVar,
       ),
-      child: Text(
-        parts.join(' · '),
-        style: const TextStyle(
-          fontFamily: 'monospace',
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-          color: AppTheme.textSecondary,
-          height: 1.1,
-        ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
     );
   }
 }
 
-/// Compact frosted volume bar shown briefly on wheel / `+/-` / mute adjustments.
+/// Minimal translucent volume bar shown briefly on wheel / `+/-` / mute.
 class VolumeHudOverlay extends StatelessWidget {
   const VolumeHudOverlay({
     super.key,
@@ -335,16 +319,8 @@ class VolumeHudOverlay extends StatelessWidget {
           width: 170,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: AppTheme.overlayBackdrop,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppTheme.borderStrong),
-            boxShadow: const [
-              BoxShadow(
-                color: Colors.black54,
-                blurRadius: 18,
-                offset: Offset(0, 6),
-              ),
-            ],
+            color: AppTheme.darkColors.overlay,
+            borderRadius: BorderRadius.circular(14),
           ),
           child: Row(
             children: [
@@ -355,7 +331,7 @@ class VolumeHudOverlay extends StatelessWidget {
                         ? Icons.volume_down_rounded
                         : Icons.volume_up_rounded,
                 size: 18,
-                color: isMuted ? AppTheme.liveRed : AppTheme.accent,
+                color: isMuted ? AppTheme.darkColors.live : Colors.white,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -364,23 +340,23 @@ class VolumeHudOverlay extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: clamped / 100.0,
                     minHeight: 4,
-                    backgroundColor: AppTheme.borderStrong,
+                    backgroundColor: Colors.white.withValues(alpha: 0.22),
                     valueColor: AlwaysStoppedAnimation<Color>(
-                      isMuted ? AppTheme.liveRed : AppTheme.accent,
+                      isMuted ? AppTheme.darkColors.live : AppTheme.darkColors.primary,
                     ),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               SizedBox(
-                width: 32,
+                width: 34,
                 child: Text(
                   '${clamped.round()}%',
                   textAlign: TextAlign.right,
                   style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.textPrimary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
                   ),
                 ),
               ),
@@ -392,7 +368,7 @@ class VolumeHudOverlay extends StatelessWidget {
   }
 }
 
-/// Top-center floating toast pill for auto-failover, favorite, or quick setting feedback.
+/// Minimal translucent toast pill for channel zap, quality switch, or failover.
 class LiveToastBanner extends StatelessWidget {
   const LiveToastBanner({
     super.key,
@@ -409,31 +385,23 @@ class LiveToastBanner extends StatelessWidget {
     return IgnorePointer(
       child: Container(
         constraints: const BoxConstraints(maxWidth: 460),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
         decoration: BoxDecoration(
-          color: AppTheme.overlayBackdrop,
+          color: AppTheme.darkColors.overlay,
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: AppTheme.accent.withValues(alpha: 0.45)),
-          boxShadow: const [
-            BoxShadow(
-              color: Colors.black54,
-              blurRadius: 18,
-              offset: Offset(0, 6),
-            ),
-          ],
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 16, color: AppTheme.accent),
+            Icon(icon, size: 16, color: AppTheme.darkColors.primary),
             const SizedBox(width: 8),
             Flexible(
               child: Text(
                 message,
                 style: const TextStyle(
                   fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.white,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,

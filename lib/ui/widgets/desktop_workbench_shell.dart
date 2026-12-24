@@ -1,0 +1,1324 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/app_settings.dart';
+import '../../core/models/channel.dart';
+import '../../core/platform/platform_bridge.dart';
+import '../state/app_controller.dart';
+import '../theme/app_theme.dart';
+import 'channel_logo.dart';
+import 'command_palette_dialog.dart';
+import 'player_osd_overlay.dart';
+import 'quality_badge.dart';
+import 'quality_switcher_sheet.dart';
+
+/// Windows / wide-desktop IPTV workbench inspired by IPTVnator, open-tv,
+/// and Simple Live:
+/// - 44px minimal header bar with `Ctrl+K` Command Palette trigger
+/// - Pure video viewport + 54px docked control bar (never obscures video)
+/// - Collapsible 288px Material 3 tonal channel sidebar with inline quality switching
+/// - Fullscreen borderless mode with floating bottom pill controls
+class DesktopWorkbenchShell extends StatefulWidget {
+  const DesktopWorkbenchShell({
+    super.key,
+    required this.app,
+    required this.videoView,
+    required this.showBufferingPill,
+    required this.onOpenSubscriptions,
+    required this.onOpenSettings,
+  });
+
+  final AppController app;
+  final Widget videoView;
+  final bool showBufferingPill;
+  final VoidCallback onOpenSubscriptions;
+  final VoidCallback onOpenSettings;
+
+  @override
+  State<DesktopWorkbenchShell> createState() => _DesktopWorkbenchShellState();
+}
+
+class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
+  final FocusNode _focusNode = FocusNode();
+
+  bool _sidebarOpen = true;
+  bool _isFullscreen = false;
+  bool _alwaysOnTop = false;
+  bool _showPalette = false;
+  bool _showQualityOverlay = false;
+  bool _fullscreenHudVisible = false;
+  bool _volumeHudVisible = false;
+  double _lastNonZeroVolume = 80;
+  String _toastMessage = '';
+  IconData _toastIcon = Icons.info_outline_rounded;
+  String _zapDigits = '';
+
+  Timer? _toastTimer;
+  Timer? _volumeHudTimer;
+  Timer? _fullscreenHudTimer;
+  Timer? _zapTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _toastTimer?.cancel();
+    _volumeHudTimer?.cancel();
+    _fullscreenHudTimer?.cancel();
+    _zapTimer?.cancel();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _showToast(String message, {IconData icon = Icons.info_outline_rounded}) {
+    setState(() {
+      _toastMessage = message;
+      _toastIcon = icon;
+    });
+    _toastTimer?.cancel();
+    _toastTimer = Timer(const Duration(milliseconds: 2200), () {
+      if (mounted) setState(() => _toastMessage = '');
+    });
+  }
+
+  void _adjustVolume(double delta) {
+    final playback = widget.app.playback;
+    final current = playback.engineState.volume;
+    final next = (current + delta).clamp(0.0, 100.0);
+    if (next > 0.5) _lastNonZeroVolume = next;
+    playback.setVolume(next);
+    unawaited(widget.app.saveDefaultVolume(next));
+    setState(() => _volumeHudVisible = true);
+    _volumeHudTimer?.cancel();
+    _volumeHudTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) setState(() => _volumeHudVisible = false);
+    });
+  }
+
+  void _toggleMute() {
+    final playback = widget.app.playback;
+    final current = playback.engineState.volume;
+    if (current > 0.5) {
+      _lastNonZeroVolume = current;
+      playback.setVolume(0);
+    } else {
+      playback.setVolume(_lastNonZeroVolume > 0 ? _lastNonZeroVolume : 80);
+    }
+    setState(() => _volumeHudVisible = true);
+    _volumeHudTimer?.cancel();
+    _volumeHudTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) setState(() => _volumeHudVisible = false);
+    });
+  }
+
+  void _toggleFullscreen() {
+    final next = !_isFullscreen;
+    setState(() {
+      _isFullscreen = next;
+      if (next) _showFullscreenHudTemporarily();
+    });
+    unawaited(PlatformBridge.setFullscreen(next));
+  }
+
+  void _showFullscreenHudTemporarily() {
+    if (!_isFullscreen) return;
+    setState(() => _fullscreenHudVisible = true);
+    _fullscreenHudTimer?.cancel();
+    _fullscreenHudTimer = Timer(const Duration(milliseconds: 3000), () {
+      if (mounted) setState(() => _fullscreenHudVisible = false);
+    });
+  }
+
+  void _toggleAlwaysOnTop() {
+    final next = !_alwaysOnTop;
+    setState(() => _alwaysOnTop = next);
+    unawaited(PlatformBridge.setAlwaysOnTop(next));
+    _showToast(next ? '已开启窗口置顶' : '已取消窗口置顶', icon: Icons.push_pin_rounded);
+  }
+
+  void _toggleThemeMode() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final next = isDark ? AppThemeModePref.light : AppThemeModePref.dark;
+    unawaited(
+      widget.app.updateSettings(
+        widget.app.settings.copyWith(themeModePref: next),
+      ),
+    );
+  }
+
+  void _cycleQuality() {
+    final playback = widget.app.playback;
+    final ch = playback.currentChannel;
+    if (ch == null || ch.sources.isEmpty) return;
+    if (ch.sources.length == 1) {
+      _showToast('当前频道仅有一路直播源', icon: Icons.high_quality_rounded);
+      return;
+    }
+    final nextIdx = (playback.activeSourceIndex + 1) % ch.sources.length;
+    widget.app.switchSourceLine(nextIdx);
+    _showToast(
+      '已切换画质：${ch.sources[nextIdx].displayTag}',
+      icon: Icons.high_quality_rounded,
+    );
+  }
+
+  void _handleDigit(String digit) {
+    final next = (_zapDigits + digit).length > 4 ? digit : _zapDigits + digit;
+    setState(() => _zapDigits = next);
+    _zapTimer?.cancel();
+    _zapTimer = Timer(const Duration(milliseconds: 1400), () {
+      final numVal = int.tryParse(_zapDigits);
+      if (mounted) setState(() => _zapDigits = '');
+      if (numVal != null) {
+        widget.app.playChannelByNumber(numVal);
+      }
+    });
+  }
+
+  Future<void> _selectChannel(Channel ch) async {
+    await widget.app.playChannel(ch);
+    final src = widget.app.playback.activeSource;
+    final tag = src?.displayTag ?? '';
+    _showToast(
+      '${ch.channelNumber.toString().padLeft(2, '0')} ${ch.name}${tag.isNotEmpty ? ' · $tag' : ''}',
+      icon: Icons.live_tv_rounded,
+    );
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+
+    final key = event.logicalKey;
+    final isCtrlOrMeta = HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+
+    // Ctrl+K / Cmd+K opens global command palette even when not focused inside text field.
+    if (isCtrlOrMeta && key == LogicalKeyboardKey.keyK) {
+      setState(() {
+        _showPalette = !_showPalette;
+        _showQualityOverlay = false;
+      });
+      return KeyEventResult.handled;
+    }
+
+    // Do not hijack keys while palette or text input is focused.
+    if (_showPalette) {
+      if (key == LogicalKeyboardKey.escape) {
+        setState(() => _showPalette = false);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    final primaryFocus = FocusManager.instance.primaryFocus;
+    if (primaryFocus?.context?.widget is EditableText) {
+      return KeyEventResult.ignored;
+    }
+
+    if (key == LogicalKeyboardKey.slash) {
+      setState(() {
+        _showPalette = true;
+        _showQualityOverlay = false;
+      });
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.escape) {
+      if (_showQualityOverlay) {
+        setState(() => _showQualityOverlay = false);
+        return KeyEventResult.handled;
+      }
+      if (_isFullscreen) {
+        _toggleFullscreen();
+        return KeyEventResult.handled;
+      }
+      if (!_sidebarOpen) {
+        setState(() => _sidebarOpen = true);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    if (key == LogicalKeyboardKey.keyL) {
+      setState(() => _sidebarOpen = !_sidebarOpen);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyQ) {
+      setState(() => _showQualityOverlay = !_showQualityOverlay);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyF) {
+      final ch = widget.app.playback.currentChannel;
+      if (ch != null) {
+        final willFav = !ch.isFavorite;
+        widget.app.toggleFavorite(ch);
+        _showToast(
+          willFav ? '已收藏 ${ch.name}' : '已取消收藏 ${ch.name}',
+          icon: willFav ? Icons.star_rounded : Icons.star_outline_rounded,
+        );
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.backspace || key == LogicalKeyboardKey.keyP) {
+      unawaited(widget.app.switchToPreviousChannel());
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.arrowUp) {
+      unawaited(widget.app.playRelativeChannel(-1));
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.arrowDown) {
+      unawaited(widget.app.playRelativeChannel(1));
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.space) {
+      widget.app.playback.togglePlayPause();
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.f11 ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      _toggleFullscreen();
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyM) {
+      _toggleMute();
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.equal ||
+        key == LogicalKeyboardKey.add ||
+        key == LogicalKeyboardKey.numpadAdd) {
+      _adjustVolume(5);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.minus ||
+        key == LogicalKeyboardKey.numpadSubtract) {
+      _adjustVolume(-5);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyI) {
+      widget.app.playback.toggleDiagnostics();
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyA) {
+      widget.app.playback.cycleAspectRatio();
+      _showToast(
+        '画面比例：${widget.app.playback.aspectRatioMode.label}',
+        icon: Icons.aspect_ratio_rounded,
+      );
+      return KeyEventResult.handled;
+    }
+
+    final digit = _digitFromKey(key);
+    if (digit != null) {
+      _handleDigit(digit);
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  String? _digitFromKey(LogicalKeyboardKey key) {
+    const map = <LogicalKeyboardKey, String>{
+      LogicalKeyboardKey.digit0: '0',
+      LogicalKeyboardKey.digit1: '1',
+      LogicalKeyboardKey.digit2: '2',
+      LogicalKeyboardKey.digit3: '3',
+      LogicalKeyboardKey.digit4: '4',
+      LogicalKeyboardKey.digit5: '5',
+      LogicalKeyboardKey.digit6: '6',
+      LogicalKeyboardKey.digit7: '7',
+      LogicalKeyboardKey.digit8: '8',
+      LogicalKeyboardKey.digit9: '9',
+      LogicalKeyboardKey.numpad0: '0',
+      LogicalKeyboardKey.numpad1: '1',
+      LogicalKeyboardKey.numpad2: '2',
+      LogicalKeyboardKey.numpad3: '3',
+      LogicalKeyboardKey.numpad4: '4',
+      LogicalKeyboardKey.numpad5: '5',
+      LogicalKeyboardKey.numpad6: '6',
+      LogicalKeyboardKey.numpad7: '7',
+      LogicalKeyboardKey.numpad8: '8',
+      LogicalKeyboardKey.numpad9: '9',
+    };
+    return map[key];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppTheme.colorsOf(context);
+    final app = widget.app;
+    final playback = app.playback;
+    final ch = playback.currentChannel;
+    final src = playback.activeSource;
+    final epg = ch != null ? app.currentProgramFor(ch) : null;
+    final engineState = playback.engineState;
+
+    return Focus(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: Scaffold(
+        backgroundColor: _isFullscreen ? Colors.black : c.surface,
+        body: Stack(
+          children: [
+            Column(
+              children: [
+                if (!_isFullscreen) _buildTopBar(context, c),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          children: [
+                            Expanded(
+                              child: _buildVideoStage(
+                                context,
+                                c,
+                                ch,
+                                src?.displayTag ?? '',
+                              ),
+                            ),
+                            if (!_isFullscreen)
+                              _buildDockedControlBar(
+                                context,
+                                c,
+                                ch,
+                                src?.displayTag ?? '',
+                                epg?.title ?? '',
+                                engineState.volume,
+                                engineState.isPlaying,
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (!_isFullscreen && _sidebarOpen)
+                        _buildChannelSidebar(context, c, ch),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+
+            // Ctrl+K Global Command Palette
+            if (_showPalette)
+              Positioned.fill(
+                child: CommandPaletteDialog(
+                  controller: app,
+                  onSelect: _selectChannel,
+                  onClose: () {
+                    setState(() => _showPalette = false);
+                    _focusNode.requestFocus();
+                  },
+                ),
+              ),
+
+            // Quality / Route Switcher Modal (`Q`)
+            if (_showQualityOverlay)
+              Positioned.fill(
+                child: QualitySwitcherOverlay(
+                  controller: app,
+                  onClose: () {
+                    setState(() => _showQualityOverlay = false);
+                    _focusNode.requestFocus();
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar(BuildContext context, AppColors c) {
+    final app = widget.app;
+    final active = app.activeSubscription;
+    final probe = app.activeServerStatus;
+    final isDemo = active?.isDemo == true;
+    final isOnline = isDemo || (probe?.ok ?? false);
+    final serverLabel = isDemo
+        ? '演示源 · ${app.allChannels.length} 台'
+        : probe != null && probe.ok
+            ? '${probe.latencyMs > 0 ? '${probe.latencyMs}ms · ' : ''}${app.allChannels.length} 台'
+            : active != null
+                ? '${app.allChannels.length} 台'
+                : '未连接网关';
+
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(
+        color: c.surfaceLow,
+        border: Border(bottom: BorderSide(color: c.outlineVariant)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(
+              color: c.primary,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            'LanTV',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: c.onSurface,
+              letterSpacing: -0.2,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            flex: 0,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 190),
+              child: ServerStatusPill(
+                label: serverLabel,
+                isOnline: isOnline,
+                isWarning: isDemo,
+                onTap: widget.onOpenSubscriptions,
+              ),
+            ),
+          ),
+          const Spacer(),
+          // IPTVnator-style Ctrl+K search trigger
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 200, maxWidth: 300),
+            child: Material(
+              color: c.surfaceContainer,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => setState(() => _showPalette = true),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.search_rounded,
+                        size: 16,
+                        color: c.onSurfaceVar,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '搜索频道或节目...',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: c.onSurfaceVar,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.surfaceHigh,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          'Ctrl+K',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w600,
+                            color: c.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const Spacer(),
+          IconButton(
+            tooltip: c.isDark ? '切换浅色模式' : '切换深色模式',
+            icon: Icon(
+              c.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+              size: 19,
+            ),
+            color: c.onSurfaceVar,
+            onPressed: _toggleThemeMode,
+          ),
+          IconButton(
+            tooltip: _alwaysOnTop ? '取消置顶' : '窗口置顶',
+            icon: Icon(
+              _alwaysOnTop ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+              size: 18,
+            ),
+            color: _alwaysOnTop ? c.primary : c.onSurfaceVar,
+            onPressed: _toggleAlwaysOnTop,
+          ),
+          IconButton(
+            tooltip: _sidebarOpen ? '收起频道栏 (L)' : '展开频道栏 (L)',
+            icon: const Icon(Icons.view_sidebar_rounded, size: 19),
+            color: _sidebarOpen ? c.primary : c.onSurfaceVar,
+            style: IconButton.styleFrom(
+              backgroundColor:
+                  _sidebarOpen ? c.primaryContainer : Colors.transparent,
+            ),
+            onPressed: () => setState(() => _sidebarOpen = !_sidebarOpen),
+          ),
+          IconButton(
+            tooltip: '订阅与网关',
+            icon: const Icon(Icons.dns_rounded, size: 18),
+            color: c.onSurfaceVar,
+            onPressed: widget.onOpenSubscriptions,
+          ),
+          IconButton(
+            tooltip: '系统设置',
+            icon: const Icon(Icons.settings_rounded, size: 19),
+            color: c.onSurfaceVar,
+            onPressed: widget.onOpenSettings,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVideoStage(
+    BuildContext context,
+    AppColors c,
+    Channel? ch,
+    String qualityLabel,
+  ) {
+    final playback = widget.app.playback;
+    final errorMsg = playback.engineState.errorMessage;
+
+    return MouseRegion(
+      onHover: (_) => _showFullscreenHudTemporarily(),
+      child: Listener(
+        onPointerSignal: (event) {
+          if (event is PointerScrollEvent &&
+              widget.app.settings.mouseWheelVolume) {
+            final delta = event.scrollDelta.dy < 0 ? 5.0 : -5.0;
+            _adjustVolume(delta);
+          }
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            _focusNode.requestFocus();
+            if (_isFullscreen) _showFullscreenHudTemporarily();
+          },
+          onDoubleTap: _toggleFullscreen,
+          child: ColoredBox(
+            color: Colors.black,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                widget.videoView,
+
+                // Error banner (non-blocking)
+                if (errorMsg.isNotEmpty && !playback.isDemoPlayback)
+                  Positioned(
+                    top: 16,
+                    left: 16,
+                    right: 16,
+                    child: Center(
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 520),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.darkColors.overlay,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.error_outline_rounded,
+                              size: 18,
+                              color: c.live,
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                friendlyPlaybackError(errorMsg),
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: Colors.white,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // Delayed anti-flicker buffering pill
+                if (widget.showBufferingPill)
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.darkColors.overlay,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            '正在缓冲直播流…',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // Transient bottom-left channel/action toast
+                if (_toastMessage.isNotEmpty)
+                  Positioned(
+                    bottom: _isFullscreen ? 76 : 16,
+                    left: 16,
+                    child: LiveToastBanner(
+                      message: _toastMessage,
+                      icon: _toastIcon,
+                    ),
+                  ),
+
+                // Numeric zap indicator
+                if (_zapDigits.isNotEmpty)
+                  Positioned(
+                    top: 18,
+                    right: 20,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.darkColors.overlay,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        _zapDigits,
+                        style: const TextStyle(
+                          fontSize: 28,
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          letterSpacing: 3,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // Volume HUD
+                Positioned(
+                  right: 18,
+                  bottom: _isFullscreen ? 78 : 18,
+                  child: VolumeHudOverlay(
+                    volume: playback.engineState.volume,
+                    visible: _volumeHudVisible,
+                  ),
+                ),
+
+                // Diagnostics HUD (`I` key)
+                if (playback.showDiagnostics)
+                  Positioned(
+                    top: 14,
+                    left: 14,
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppTheme.darkColors.overlay,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: DefaultTextStyle(
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11.5,
+                          color: Colors.white,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('频道: ${ch?.name ?? "-"}'),
+                            Text(
+                              '画质: ${qualityLabel.isNotEmpty ? qualityLabel : "-"}',
+                            ),
+                            Text(
+                              '解码: ${playback.engineState.diagnostics.width}x${playback.engineState.diagnostics.height} '
+                              '@ ${playback.engineState.diagnostics.fps.toStringAsFixed(1)}fps',
+                            ),
+                            Text(
+                              '编码: ${playback.engineState.diagnostics.videoCodec} / ${playback.engineState.diagnostics.audioCodec}',
+                            ),
+                            Text(
+                              '码率: ${(playback.engineState.diagnostics.bitrateKbps / 1000).toStringAsFixed(2)} Mbps',
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // Floating pill transport bar when fullscreen & mouse moved
+                if (_isFullscreen && _fullscreenHudVisible)
+                  Positioned(
+                    bottom: 20,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.darkColors.overlay,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.skip_previous_rounded),
+                              color: Colors.white,
+                              iconSize: 20,
+                              onPressed: () =>
+                                  widget.app.playRelativeChannel(-1),
+                            ),
+                            Text(
+                              ch?.name ?? 'LanTV',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            if (qualityLabel.isNotEmpty)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: _cycleQuality,
+                                child: QualityBadge(
+                                  label: qualityLabel,
+                                  onDarkVideo: true,
+                                ),
+                              ),
+                            IconButton(
+                              icon: const Icon(Icons.skip_next_rounded),
+                              color: Colors.white,
+                              iconSize: 20,
+                              onPressed: () =>
+                                  widget.app.playRelativeChannel(1),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.fullscreen_exit_rounded),
+                              color: Colors.white,
+                              iconSize: 20,
+                              onPressed: _toggleFullscreen,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDockedControlBar(
+    BuildContext context,
+    AppColors c,
+    Channel? ch,
+    String qualityLabel,
+    String programTitle,
+    double volume,
+    bool isPlaying,
+  ) {
+    final playback = widget.app.playback;
+    final hasMulti = (ch?.sources.length ?? 0) > 1;
+    final isFav = ch?.isFavorite ?? false;
+
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(
+        color: c.surfaceLow,
+        border: Border(top: BorderSide(color: c.outlineVariant)),
+      ),
+      child: Row(
+        children: [
+          // Left: active channel metadata + favorite
+          if (ch != null) ...[
+            ChannelLogo(
+              name: ch.name,
+              logoUrl: ch.logoUrl,
+              width: 34,
+              height: 28,
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              flex: 3,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          ch.name,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: c.onSurface,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () {
+                          final willFav = !isFav;
+                          widget.app.toggleFavorite(ch);
+                          _showToast(
+                            willFav ? '已收藏 ${ch.name}' : '已取消收藏 ${ch.name}',
+                            icon: willFav
+                                ? Icons.star_rounded
+                                : Icons.star_outline_rounded,
+                          );
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(3),
+                          child: Icon(
+                            isFav
+                                ? Icons.star_rounded
+                                : Icons.star_outline_rounded,
+                            size: 16,
+                            color: isFav ? c.primary : c.onSurfaceVar,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    programTitle.isNotEmpty
+                        ? programTitle
+                        : 'CH ${ch.channelNumber.toString().padLeft(2, '0')} · ${ch.groupTitle}',
+                    style: TextStyle(fontSize: 11.5, color: c.onSurfaceVar),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ] else
+            Expanded(
+              child: Text(
+                '未选择频道',
+                style: TextStyle(fontSize: 13, color: c.onSurfaceVar),
+              ),
+            ),
+
+          const SizedBox(width: 12),
+
+          // Center: prev / play-pause / next / volume
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: '上一台 (↑)',
+                icon: const Icon(Icons.skip_previous_rounded, size: 20),
+                color: c.onSurface,
+                onPressed: () => widget.app.playRelativeChannel(-1),
+              ),
+              IconButton(
+                tooltip: '播放 / 暂停 (Space)',
+                icon: Icon(
+                  isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  size: 22,
+                ),
+                color: c.onSurface,
+                onPressed: playback.togglePlayPause,
+              ),
+              IconButton(
+                tooltip: '下一台 (↓)',
+                icon: const Icon(Icons.skip_next_rounded, size: 20),
+                color: c.onSurface,
+                onPressed: () => widget.app.playRelativeChannel(1),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: '静音 (M)',
+                icon: Icon(
+                  volume <= 0.5
+                      ? Icons.volume_off_rounded
+                      : Icons.volume_up_rounded,
+                  size: 19,
+                ),
+                color: c.onSurfaceVar,
+                onPressed: _toggleMute,
+              ),
+              SizedBox(
+                width: 82,
+                child: Slider(
+                  value: volume.clamp(0.0, 100.0),
+                  max: 100,
+                  onChanged: (v) {
+                    if (v > 0.5) _lastNonZeroVolume = v;
+                    playback.setVolume(v);
+                  },
+                  onChangeEnd: (v) =>
+                      unawaited(widget.app.saveDefaultVolume(v)),
+                ),
+              ),
+            ],
+          ),
+
+          const Spacer(),
+
+          // Right: telemetry + quality pill + fullscreen
+          StreamTelemetryPill(diagnostics: playback.engineState.diagnostics),
+          const SizedBox(width: 10),
+          if (qualityLabel.isNotEmpty)
+            Material(
+              color: c.primaryContainer,
+              borderRadius: BorderRadius.circular(999),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () =>
+                    setState(() => _showQualityOverlay = !_showQualityOverlay),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 5,
+                  ),
+                  child: Text(
+                    hasMulti ? '$qualityLabel ▾' : qualityLabel,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: c.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: '全屏 (Enter / F11)',
+            icon: const Icon(Icons.fullscreen_rounded, size: 22),
+            color: c.onSurfaceVar,
+            onPressed: _toggleFullscreen,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChannelSidebar(
+    BuildContext context,
+    AppColors c,
+    Channel? activeChannel,
+  ) {
+    final app = widget.app;
+    final playback = app.playback;
+    final groups = app.groups;
+    final channels = app.filteredChannels;
+
+    return Container(
+      width: 288,
+      decoration: BoxDecoration(
+        color: c.surfaceContainer,
+        border: Border(left: BorderSide(color: c.outlineVariant)),
+      ),
+      child: Column(
+        children: [
+          // Compact horizontal group strip
+          Container(
+            height: 46,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: c.outlineVariant)),
+            ),
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: groups.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 4),
+              itemBuilder: (context, idx) {
+                final g = groups[idx];
+                final selected = g == app.selectedGroup;
+                return Material(
+                  color: selected ? c.primaryContainer : Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => app.selectGroup(g),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 4,
+                      ),
+                      child: Center(
+                        child: Text(
+                          g,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight:
+                                selected ? FontWeight.w600 : FontWeight.w400,
+                            color: selected
+                                ? c.onPrimaryContainer
+                                : c.onSurfaceVar,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+
+          // Tonal channel rows with inline quality quick-switch pills
+          Expanded(
+            child: channels.isEmpty
+                ? Center(
+                    child: Text(
+                      '当前分组暂无频道',
+                      style: TextStyle(fontSize: 12.5, color: c.onSurfaceVar),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.all(8),
+                    itemCount: channels.length,
+                    itemBuilder: (context, idx) {
+                      final ch = channels[idx];
+                      final isActive = ch.id == activeChannel?.id;
+                      final epg = app.currentProgramFor(ch);
+                      final firstTag = ch.sources.isNotEmpty
+                          ? (ch.sources.first.qualityTag.isNotEmpty
+                              ? ch.sources.first.qualityTag
+                              : ch.sources.first.label)
+                          : '';
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        decoration: BoxDecoration(
+                          color: isActive
+                              ? c.primaryContainer
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => _selectChannel(ch),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 24,
+                                      child: Text(
+                                        ch.channelNumber
+                                            .toString()
+                                            .padLeft(2, '0'),
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontFamily: 'monospace',
+                                          fontWeight: isActive
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                          color: isActive
+                                              ? c.onPrimaryContainer
+                                              : c.onSurfaceVar,
+                                        ),
+                                      ),
+                                    ),
+                                    ChannelLogo(
+                                      name: ch.name,
+                                      logoUrl: ch.logoUrl,
+                                      width: 32,
+                                      height: 26,
+                                      borderRadius: 7,
+                                    ),
+                                    const SizedBox(width: 9),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            ch.name,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: isActive
+                                                  ? c.onPrimaryContainer
+                                                  : c.onSurface,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          Text(
+                                            epg?.title.isNotEmpty == true
+                                                ? epg!.title
+                                                : ch.groupTitle,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: isActive
+                                                  ? c.onPrimaryContainer
+                                                      .withValues(alpha: 0.78)
+                                                  : c.onSurfaceVar,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      isActive ? '播放中' : firstTag,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: isActive
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                        color: isActive
+                                            ? c.onPrimaryContainer
+                                            : c.onSurfaceVar,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            // Inline multi-quality switcher on the active channel row
+                            if (isActive && ch.sources.length > 1)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  0,
+                                  10,
+                                  10,
+                                ),
+                                child: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (var i = 0; i < ch.sources.length; i++)
+                                      Material(
+                                        color: i == playback.activeSourceIndex
+                                            ? c.primary
+                                            : c.surfaceLow,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          onTap: () {
+                                            app.switchSourceLine(i);
+                                            _showToast(
+                                              '已切换画质：${ch.sources[i].displayTag}',
+                                              icon: Icons.high_quality_rounded,
+                                            );
+                                          },
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 9,
+                                              vertical: 3.5,
+                                            ),
+                                            child: Text(
+                                              ch.sources[i].displayTag,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: i ==
+                                                        playback
+                                                            .activeSourceIndex
+                                                    ? c.onPrimary
+                                                    : c.onSurfaceVar,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}

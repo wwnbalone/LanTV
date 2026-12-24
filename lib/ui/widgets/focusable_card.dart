@@ -1,16 +1,16 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
 
-/// Unified 10-foot focusable card optimized for Android TV D-Pad, keyboard,
-/// mouse hover, and touch. Shows crisp glowing border and subtle scale lift
-/// when focused by a remote or keyboard.
+/// Restrained Material 3 tonal focusable surface optimized for mouse hover,
+/// touch, keyboard, and Android TV D-Pad (`tvInvertedFocus: true`).
 class FocusableCard extends StatefulWidget {
   const FocusableCard({
     super.key,
     required this.child,
     this.onPressed,
+    this.onLongPress,
     this.onFocusChange,
     this.autofocus = false,
     this.isSelected = false,
@@ -20,11 +20,13 @@ class FocusableCard extends StatefulWidget {
     this.backgroundColor,
     this.selectedColor,
     this.borderColor,
-    this.enableScale = true,
+    this.enableScale = false,
+    this.tvInvertedFocus = false,
   });
 
   final Widget child;
   final VoidCallback? onPressed;
+  final VoidCallback? onLongPress;
   final ValueChanged<bool>? onFocusChange;
   final bool autofocus;
   final bool isSelected;
@@ -35,6 +37,7 @@ class FocusableCard extends StatefulWidget {
   final Color? selectedColor;
   final Color? borderColor;
   final bool enableScale;
+  final bool tvInvertedFocus;
 
   @override
   State<FocusableCard> createState() => _FocusableCardState();
@@ -46,42 +49,44 @@ class _FocusableCardState extends State<FocusableCard> {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveBorder = _focused
-        ? AppTheme.accent
-        : widget.isSelected
-            ? AppTheme.accent.withValues(alpha: 0.72)
-            : _hovered
-                ? AppTheme.borderStrong
-                : (widget.borderColor ?? Colors.transparent);
+    final c = AppTheme.colorsOf(context);
 
-    final effectiveBg = widget.isSelected
-        ? (widget.selectedColor ?? AppTheme.accentSoft)
-        : _focused
-            ? AppTheme.surfaceFocus
-            : _hovered
-                ? AppTheme.surfaceElevated
-                : (widget.backgroundColor ?? Colors.transparent);
+    final Color effectiveBg;
+    if (widget.tvInvertedFocus && (_focused || widget.isSelected)) {
+      effectiveBg = widget.selectedColor ?? const Color(0xFFE5E7EC);
+    } else if (widget.isSelected) {
+      effectiveBg = widget.selectedColor ?? c.primaryContainer;
+    } else if (_focused) {
+      effectiveBg = widget.tvInvertedFocus
+          ? Colors.white.withValues(alpha: 0.14)
+          : c.surfaceHigh;
+    } else if (_hovered) {
+      effectiveBg = c.surfaceContainer;
+    } else {
+      effectiveBg = widget.backgroundColor ?? Colors.transparent;
+    }
 
-    final cardContent = AnimatedContainer(
+    final Color effectiveBorder;
+    if (widget.tvInvertedFocus) {
+      effectiveBorder = Colors.transparent;
+    } else if (_focused) {
+      effectiveBorder = c.primary.withValues(alpha: 0.72);
+    } else if (widget.borderColor != null) {
+      effectiveBorder = widget.borderColor!;
+    } else {
+      effectiveBorder = Colors.transparent;
+    }
+
+    final content = AnimatedContainer(
       duration: const Duration(milliseconds: 120),
       curve: Curves.easeOutCubic,
       padding: widget.padding,
       decoration: BoxDecoration(
         color: effectiveBg,
         borderRadius: BorderRadius.circular(widget.borderRadius),
-        border: Border.all(
-          color: effectiveBorder,
-          width: _focused ? 2.2 : (widget.isSelected ? 1.4 : 1),
-        ),
-        boxShadow: _focused
-            ? const [
-                BoxShadow(
-                  color: AppTheme.accentGlow,
-                  blurRadius: 14,
-                  spreadRadius: -2,
-                ),
-              ]
-            : null,
+        border: effectiveBorder == Colors.transparent
+            ? null
+            : Border.all(color: effectiveBorder, width: _focused ? 1.5 : 1),
       ),
       child: widget.child,
     );
@@ -116,18 +121,19 @@ class _FocusableCardState extends State<FocusableCard> {
         borderRadius: BorderRadius.circular(widget.borderRadius),
         child: InkWell(
           onTap: widget.onPressed,
+          onLongPress: widget.onLongPress,
           borderRadius: BorderRadius.circular(widget.borderRadius),
           focusColor: Colors.transparent,
           hoverColor: Colors.transparent,
-          splashColor: AppTheme.accentSoft,
-          child: widget.enableScale
+          splashColor: c.primaryContainer.withValues(alpha: 0.45),
+          child: (widget.enableScale || widget.tvInvertedFocus)
               ? AnimatedScale(
                   scale: _focused ? 1.02 : 1.0,
                   duration: const Duration(milliseconds: 120),
                   curve: Curves.easeOutCubic,
-                  child: cardContent,
+                  child: content,
                 )
-              : cardContent,
+              : content,
         ),
       ),
     );

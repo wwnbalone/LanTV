@@ -67,6 +67,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppTheme.colorsOf(context);
     final app = context.watch<AppController>();
     final subs = app.subscriptions;
     final active = app.activeSubscription;
@@ -75,14 +76,14 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     final content = Column(
       children: [
         if (app.isSyncing)
-          const LinearProgressIndicator(
-            backgroundColor: AppTheme.surface,
-            color: AppTheme.accent,
+          LinearProgressIndicator(
+            backgroundColor: c.surfaceContainer,
+            color: c.primary,
           ),
         if (app.errorBanner.isNotEmpty)
           MaterialBanner(
             content: Text(app.errorBanner),
-            backgroundColor: AppTheme.liveRedSoft,
+            backgroundColor: c.live.withValues(alpha: 0.14),
             actions: [
               TextButton(
                 onPressed: app.clearError,
@@ -95,11 +96,11 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 980),
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(22, 22, 22, 88),
+                padding: const EdgeInsets.fromLTRB(22, 22, 22, 48),
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -107,16 +108,16 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                               '订阅与网关',
                               style: TextStyle(
                                 fontSize: 22,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.textPrimary,
+                                fontWeight: FontWeight.w700,
+                                color: c.onSurface,
                               ),
                             ),
-                            SizedBox(height: 3),
+                            const SizedBox(height: 3),
                             Text(
                               '管理 IPTV Manager (v2/v1)、rtp2httpd 与 udpxy 订阅源',
                               style: TextStyle(
                                 fontSize: 12.5,
-                                color: AppTheme.textMuted,
+                                color: c.onSurfaceVar,
                               ),
                             ),
                           ],
@@ -146,22 +147,22 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                   ],
 
                   // Quick connect cards
-                  const Text(
+                  Text(
                     '快速接入模板',
                     style: TextStyle(
                       fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textSecondary,
+                      fontWeight: FontWeight.w600,
+                      color: c.onSurfaceVar,
                     ),
                   ),
                   const SizedBox(height: 10),
                   LayoutBuilder(
-                    builder: (_, c) {
-                      final cols = c.maxWidth >= 700 ? 2 : 1;
+                    builder: (_, constraints) {
+                      final cols = constraints.maxWidth >= 700 ? 2 : 1;
                       final cards = [
                         _QuickPresetCard(
                           icon: Icons.lan_rounded,
-                          iconColor: AppTheme.accent,
+                          iconColor: c.primary,
                           title: 'IPTV Manager v2（局域网版）',
                           subtitle:
                               '192.168.2.1:5000 · 自动识别 /catalog.json 并合并多画质',
@@ -175,7 +176,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                         ),
                         _QuickPresetCard(
                           icon: Icons.hub_rounded,
-                          iconColor: AppTheme.hdCyan,
+                          iconColor: const Color(0xFF5A9CC4),
                           title: 'IPTV Manager v1（聚合版）',
                           subtitle:
                               '192.168.2.1:5000 · 快速订阅（?fast=1）与内置 EPG',
@@ -189,7 +190,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                         ),
                         _QuickPresetCard(
                           icon: Icons.router_rounded,
-                          iconColor: AppTheme.uhdGold,
+                          iconColor: c.uhdGold,
                           title: '北京联通 rtp2httpd / udpxy',
                           subtitle: '支持组播转单播、FCC 快速切台与多线自动容灾',
                           onTap: () => _quickConnectPreset(
@@ -202,9 +203,9 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                         ),
                         _QuickPresetCard(
                           icon: Icons.auto_awesome_rounded,
-                          iconColor: AppTheme.catchupGreen,
+                          iconColor: c.online,
                           title: '载入北京联通演示源（离线）',
-                          subtitle: '无需内网网关，立即体验频道墙、多画质切换与极速换台',
+                          subtitle: '无需内网网关，立即体验频道列表、多画质切换与极速换台',
                           onTap: app.isSyncing
                               ? null
                               : app.loadDemoBeijingUnicom,
@@ -246,12 +247,12 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                   ),
 
                   const SizedBox(height: 24),
-                  const Text(
+                  Text(
                     '已保存的订阅',
                     style: TextStyle(
                       fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textSecondary,
+                      fontWeight: FontWeight.w600,
+                      color: c.onSurfaceVar,
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -260,21 +261,20 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                     Container(
                       padding: const EdgeInsets.all(28),
                       decoration: BoxDecoration(
-                        color: AppTheme.surfaceElevated,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppTheme.borderSubtle),
+                        color: c.surfaceLow,
+                        borderRadius: BorderRadius.circular(16),
                       ),
-                      child: const Column(
+                      child: Column(
                         children: [
                           Icon(
                             Icons.playlist_add_rounded,
                             size: 40,
-                            color: AppTheme.textMuted,
+                            color: c.onSurfaceVar,
                           ),
-                          SizedBox(height: 10),
+                          const SizedBox(height: 10),
                           Text(
                             '尚未添加任何订阅，点击上方模板即可快速接入',
-                            style: TextStyle(color: AppTheme.textSecondary),
+                            style: TextStyle(color: c.onSurfaceVar),
                           ),
                         ],
                       ),
@@ -307,7 +307,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     );
 
     if (widget.embedded) {
-      return ColoredBox(color: AppTheme.bg, child: content);
+      return ColoredBox(color: c.surface, child: content);
     }
 
     return Scaffold(
@@ -353,14 +353,12 @@ class _ActiveServerCard extends StatelessWidget {
                         : '服务未就绪')
                     : '连接异常';
 
+    final c = AppTheme.colorsOf(context);
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
+        color: c.surfaceLow,
         borderRadius: BorderRadius.circular(16),
-        gradient: const LinearGradient(
-          colors: [Color(0xFF122034), Color(0xFF0E1420)],
-        ),
-        border: Border.all(color: AppTheme.accent.withValues(alpha: 0.3)),
       ),
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
@@ -380,31 +378,25 @@ class _ActiveServerCard extends StatelessWidget {
                     isWarning: warn,
                   ),
                   const SizedBox(width: 8),
-                  const Text(
+                  Text(
                     '当前激活',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: AppTheme.textMuted,
-                    ),
+                    style: TextStyle(fontSize: 11.5, color: c.onSurfaceVar),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
               Text(
                 subscription.name,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.textPrimary,
+                  fontWeight: FontWeight.w700,
+                  color: c.onSurface,
                 ),
               ),
               const SizedBox(height: 3),
               Text(
                 '${subscription.channelCount} 个频道 · ${subscription.url}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppTheme.textSecondary,
-                ),
+                style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
               ),
               if (probe != null && probe!.message.isNotEmpty) ...[
                 const SizedBox(height: 3),
@@ -413,8 +405,8 @@ class _ActiveServerCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 11.5,
                     color: probe!.reachable && probe!.isReady
-                        ? AppTheme.onlineGreen
-                        : AppTheme.warnAmber,
+                        ? c.online
+                        : c.uhdGold,
                   ),
                 ),
               ],
@@ -465,10 +457,10 @@ class _QuickPresetCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppTheme.colorsOf(context);
     return FocusableCard(
-      backgroundColor: AppTheme.surfaceElevated,
-      borderColor: AppTheme.borderSubtle,
-      borderRadius: 14,
+      backgroundColor: c.surfaceLow,
+      borderRadius: 16,
       padding: const EdgeInsets.all(16),
       onPressed: onTap,
       child: Row(
@@ -477,8 +469,8 @@ class _QuickPresetCard extends StatelessWidget {
             width: 42,
             height: 42,
             decoration: BoxDecoration(
-              color: iconColor.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(11),
+              color: iconColor.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Icon(icon, color: iconColor, size: 22),
           ),
@@ -489,18 +481,18 @@ class _QuickPresetCard extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.textPrimary,
+                    fontWeight: FontWeight.w600,
+                    color: c.onSurface,
                   ),
                 ),
                 const SizedBox(height: 3),
                 Text(
                   subtitle,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11.5,
-                    color: AppTheme.textMuted,
+                    color: c.onSurfaceVar,
                     height: 1.35,
                   ),
                   maxLines: 2,
@@ -509,9 +501,9 @@ class _QuickPresetCard extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(
+          Icon(
             Icons.chevron_right_rounded,
-            color: AppTheme.textMuted,
+            color: c.onSurfaceVar,
             size: 20,
           ),
         ],
@@ -539,6 +531,7 @@ class _SavedSubscriptionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppTheme.colorsOf(context);
     final region = RegionRegistry.byId(subscription.regionId);
     final syncedAt = subscription.lastSyncedAt?.toLocal();
     final syncText = syncedAt == null
@@ -547,9 +540,9 @@ class _SavedSubscriptionCard extends StatelessWidget {
 
     return FocusableCard(
       isSelected: subscription.isActive,
-      backgroundColor: AppTheme.surfaceElevated,
-      borderColor: AppTheme.borderSubtle,
-      borderRadius: 14,
+      backgroundColor: c.surfaceLow,
+      selectedColor: c.primaryContainer,
+      borderRadius: 16,
       enableScale: false,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       onPressed: onActivate,
@@ -559,7 +552,7 @@ class _SavedSubscriptionCard extends StatelessWidget {
             subscription.isActive
                 ? Icons.check_circle_rounded
                 : Icons.live_tv_outlined,
-            color: subscription.isActive ? AppTheme.accent : AppTheme.textMuted,
+            color: subscription.isActive ? c.primary : c.onSurfaceVar,
             size: 22,
           ),
           const SizedBox(width: 12),
@@ -572,10 +565,12 @@ class _SavedSubscriptionCard extends StatelessWidget {
                     Flexible(
                       child: Text(
                         subscription.name,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary,
+                          fontWeight: FontWeight.w600,
+                          color: subscription.isActive
+                              ? c.onPrimaryContainer
+                              : c.onSurface,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -584,22 +579,23 @@ class _SavedSubscriptionCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
+                        horizontal: 7,
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: AppTheme.surface,
-                        borderRadius: BorderRadius.circular(5),
-                        border: Border.all(color: AppTheme.border),
+                        color: subscription.isActive
+                            ? c.surfaceLow.withValues(alpha: 0.65)
+                            : c.surfaceContainer,
+                        borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
                         subscription.isDemo
                             ? '演示'
                             : subscription.relayConfig.relayType.shortLabel,
-                        style: const TextStyle(
-                          fontSize: 10,
+                        style: TextStyle(
+                          fontSize: 10.5,
                           fontWeight: FontWeight.w600,
-                          color: AppTheme.textSecondary,
+                          color: c.onSurfaceVar,
                         ),
                       ),
                     ),
@@ -608,9 +604,11 @@ class _SavedSubscriptionCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   '${region.displayName} · ${subscription.channelCount} 台 · 上次同步 $syncText',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: AppTheme.textSecondary,
+                    color: subscription.isActive
+                        ? c.onPrimaryContainer.withValues(alpha: 0.78)
+                        : c.onSurfaceVar,
                   ),
                 ),
               ],
@@ -628,7 +626,7 @@ class _SavedSubscriptionCard extends StatelessWidget {
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline_rounded, size: 19),
-            color: AppTheme.liveRed,
+            color: c.live,
             tooltip: '删除',
             onPressed: onDelete,
           ),
@@ -802,15 +800,19 @@ class _SubscriptionEditorDialogState extends State<_SubscriptionEditorDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
+                Text(
                   '服务类型',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.colorsOf(context).onSurfaceVar,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
                   children: RelayType.values.map((t) {
+                    final colors = AppTheme.colorsOf(context);
                     final selected = t == _relayType;
                     return ChoiceChip(
                       label: Text(t.shortLabel),
@@ -834,10 +836,10 @@ class _SubscriptionEditorDialogState extends State<_SubscriptionEditorDialog> {
                       labelStyle: TextStyle(
                         fontSize: 12,
                         fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w500,
+                            selected ? FontWeight.w600 : FontWeight.w400,
                         color: selected
-                            ? AppTheme.accent
-                            : AppTheme.textSecondary,
+                            ? colors.onPrimaryContainer
+                            : colors.onSurfaceVar,
                       ),
                     );
                   }).toList(),
@@ -866,27 +868,30 @@ class _SubscriptionEditorDialogState extends State<_SubscriptionEditorDialog> {
                 ),
                 if (_probeText.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _probeOk
-                          ? AppTheme.onlineGreenSoft
-                          : AppTheme.liveRedSoft,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      _probeText,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: _probeOk
-                            ? AppTheme.onlineGreen
-                            : AppTheme.warnAmber,
-                      ),
-                    ),
+                  Builder(
+                    builder: (ctx) {
+                      final colors = AppTheme.colorsOf(ctx);
+                      return Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _probeOk
+                              ? colors.online.withValues(alpha: 0.14)
+                              : colors.live.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          _probeText,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _probeOk ? colors.online : colors.uhdGold,
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ],
                 const SizedBox(height: 12),
@@ -916,12 +921,12 @@ class _SubscriptionEditorDialogState extends State<_SubscriptionEditorDialog> {
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
                   childrenPadding: const EdgeInsets.only(top: 6),
-                  title: const Text(
+                  title: Text(
                     '高级转发选项',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: AppTheme.textSecondary,
+                      color: AppTheme.colorsOf(context).onSurfaceVar,
                     ),
                   ),
                   children: [

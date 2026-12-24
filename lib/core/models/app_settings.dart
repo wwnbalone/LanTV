@@ -2,6 +2,23 @@ import 'dart:convert';
 
 import 'playback_state.dart';
 
+/// Theme appearance preference persisted in SharedPreferences.
+enum AppThemeModePref {
+  dark('深色'),
+  light('浅色'),
+  system('跟随系统');
+
+  const AppThemeModePref(this.label);
+  final String label;
+
+  static AppThemeModePref fromName(String? raw) {
+    return AppThemeModePref.values.firstWhere(
+      (e) => e.name == raw,
+      orElse: () => AppThemeModePref.dark,
+    );
+  }
+}
+
 /// Persistent application settings stored in SharedPreferences.
 class AppSettings {
   const AppSettings({
@@ -19,6 +36,8 @@ class AppSettings {
     this.autoFailover = true,
     this.defaultAspectRatio = AspectRatioMode.fit,
     this.mouseWheelVolume = true,
+    this.themeModePref = AppThemeModePref.dark,
+    this.showTvClock = true,
   });
 
   final HwdecMode hwdecMode;
@@ -35,6 +54,8 @@ class AppSettings {
   final bool autoFailover;
   final AspectRatioMode defaultAspectRatio;
   final bool mouseWheelVolume;
+  final AppThemeModePref themeModePref;
+  final bool showTvClock;
 
   AppSettings copyWith({
     HwdecMode? hwdecMode,
@@ -52,6 +73,8 @@ class AppSettings {
     bool? autoFailover,
     AspectRatioMode? defaultAspectRatio,
     bool? mouseWheelVolume,
+    AppThemeModePref? themeModePref,
+    bool? showTvClock,
   }) {
     return AppSettings(
       hwdecMode: hwdecMode ?? this.hwdecMode,
@@ -69,6 +92,8 @@ class AppSettings {
       autoFailover: autoFailover ?? this.autoFailover,
       defaultAspectRatio: defaultAspectRatio ?? this.defaultAspectRatio,
       mouseWheelVolume: mouseWheelVolume ?? this.mouseWheelVolume,
+      themeModePref: themeModePref ?? this.themeModePref,
+      showTvClock: showTvClock ?? this.showTvClock,
     );
   }
 
@@ -87,6 +112,8 @@ class AppSettings {
         'autoFailover': autoFailover,
         'defaultAspectRatio': defaultAspectRatio.name,
         'mouseWheelVolume': mouseWheelVolume,
+        'themeModePref': themeModePref.name,
+        'showTvClock': showTvClock,
       };
 
   factory AppSettings.fromMap(Map<String, dynamic> map) {
@@ -111,6 +138,8 @@ class AppSettings {
         orElse: () => AspectRatioMode.fit,
       ),
       mouseWheelVolume: (map['mouseWheelVolume'] as bool?) ?? true,
+      themeModePref: AppThemeModePref.fromName(map['themeModePref'] as String?),
+      showTvClock: (map['showTvClock'] as bool?) ?? true,
     );
   }
 

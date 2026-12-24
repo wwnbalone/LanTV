@@ -1,14 +1,14 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/models/app_settings.dart';
 import '../../core/models/playback_state.dart';
 import '../../core/regions/region_registry.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 
-/// Performance, multi-quality display, decoding, shortcut guide, EPG cache,
-/// and JSON backup settings. Supports embedded cinema hub & standalone route.
+/// Restrained Material 3 Tonal settings screen supporting Dark & Light themes.
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
     super.key,
@@ -93,39 +93,68 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppTheme.colorsOf(context);
     final app = context.watch<AppController>();
     final s = app.settings;
 
     final body = Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 920),
+        constraints: const BoxConstraints(maxWidth: 860),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(22, 22, 22, 48),
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
           children: [
-            const Text(
-              '系统设置',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.textPrimary,
+            if (!embedded) ...[
+              Text(
+                '系统设置',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: c.onSurface,
+                ),
               ),
-            ),
-            const SizedBox(height: 3),
-            const Text(
-              '频道呈现、硬件解码、遥控器快捷键与数据备份',
-              style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
-            ),
-            const SizedBox(height: 20),
+              const SizedBox(height: 3),
+              Text(
+                '外观主题、画质合并、硬件解码与快捷操作',
+                style: TextStyle(fontSize: 12.5, color: c.onSurfaceVar),
+              ),
+              const SizedBox(height: 18),
+            ],
 
-            // Section 1: Live & Interaction
-            const _SectionHeader(icon: Icons.tune_rounded, title: '直播与交互'),
+            // Section 1: Appearance & Live Experience
+            const _SectionHeader(icon: Icons.palette_outlined, title: '外观与直播体验'),
             _SettingsCard(
               children: [
+                _OptionRow(
+                  title: '界面外观',
+                  subtitle: '视频播放画布始终保持纯黑沉浸',
+                  children: [
+                    for (final mode in AppThemeModePref.values)
+                      _OptionPill(
+                        label: mode.label,
+                        selected: s.themeModePref == mode,
+                        onTap: () => app.updateSettings(
+                          s.copyWith(themeModePref: mode),
+                        ),
+                      ),
+                  ],
+                ),
+                const Divider(),
+                SwitchListTile(
+                  title: const Text('TV / 全屏右上角显示实时时钟'),
+                  subtitle: Text(
+                    '在 Android TV 大屏与手机横屏全屏播放时显示 HH:mm',
+                    style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
+                  ),
+                  value: s.showTvClock,
+                  onChanged: (v) =>
+                      app.updateSettings(s.copyWith(showTvClock: v)),
+                ),
+                const Divider(),
                 SwitchListTile(
                   title: const Text('合并同台多画质（推荐）'),
-                  subtitle: const Text(
-                    '开启后将 BRTV北京卫视 的 4K HDR / 4K SDR / 1080P 合并为同一频道条目，播放时按 Q 一键切换；关闭后恢复平铺独立频道',
-                    style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  subtitle: Text(
+                    '将同台 4K HDR / 4K SDR / 1080P 合并为一条目，支持行内或按 Q 一键切换',
+                    style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
                   ),
                   value: s.mergeQualityVariants,
                   onChanged: (v) =>
@@ -134,9 +163,9 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(),
                 SwitchListTile(
                   title: const Text('线路异常自动切换备用画质（推荐）'),
-                  subtitle: const Text(
-                    '当前画质或线路加载失败时，自动平滑尝试该频道的下一档可用画质',
-                    style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  subtitle: Text(
+                    '当前画质或线路加载失败时自动平滑切换至下一档可用源',
+                    style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
                   ),
                   value: s.autoFailover,
                   onChanged: (v) =>
@@ -160,9 +189,9 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(),
                 SwitchListTile(
                   title: const Text('桌面端鼠标滚轮调音量'),
-                  subtitle: const Text(
-                    '播放界面滚动滚轮以 5% 步进平滑调节音量并显示浮层',
-                    style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  subtitle: Text(
+                    '在视频区滚动滚轮以 5% 步进调节音量',
+                    style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
                   ),
                   value: s.mouseWheelVolume,
                   onChanged: (v) =>
@@ -229,10 +258,7 @@ class SettingsScreen extends StatelessWidget {
             const SizedBox(height: 18),
 
             // Section 2: Decoding Engine
-            const _SectionHeader(
-              icon: Icons.memory_rounded,
-              title: '解码与画质引擎',
-            ),
+            const _SectionHeader(icon: Icons.memory_rounded, title: '解码与缓冲引擎'),
             _SettingsCard(
               children: [
                 _OptionRow(
@@ -291,7 +317,10 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(),
                 SwitchListTile(
                   title: const Text('断流自动重连'),
-                  subtitle: const Text('为 libmpv 开启 HTTP / MPEG-TS 重连参数'),
+                  subtitle: Text(
+                    '为 libmpv 开启 HTTP / MPEG-TS 重连参数',
+                    style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
+                  ),
                   value: s.autoReconnect,
                   onChanged: (v) =>
                       app.updateSettings(s.copyWith(autoReconnect: v)),
@@ -300,31 +329,30 @@ class SettingsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 18),
 
-            // Section 3: Shortcut Cheat Sheet
-            const _SectionHeader(
-              icon: Icons.keyboard_rounded,
-              title: '遥控器与键盘快捷键',
-            ),
-            _SettingsCard(
-              children: const [
+            // Section 3: Shortcuts
+            const _SectionHeader(icon: Icons.keyboard_rounded, title: '快捷键与遥控器'),
+            const _SettingsCard(
+              children: [
                 Padding(
                   padding: EdgeInsets.all(14),
                   child: Wrap(
                     spacing: 10,
                     runSpacing: 10,
                     children: [
+                      _ShortcutTile(keys: 'Ctrl+K / /', label: '桌面全局搜台'),
+                      _ShortcutTile(keys: 'L', label: '收起/展开频道栏'),
                       _ShortcutTile(keys: '↑ / ↓', label: '上一台 / 下一台'),
-                      _ShortcutTile(keys: 'OK / ← / L', label: '双栏频道抽屉'),
-                      _ShortcutTile(keys: 'Q', label: '切换画质 / 线路'),
-                      _ShortcutTile(keys: 'Backspace / P', label: '返回上一个台'),
+                      _ShortcutTile(keys: 'TV ← / →', label: '直接切换画质'),
+                      _ShortcutTile(keys: 'TV OK', label: '左双栏选台抽屉'),
+                      _ShortcutTile(keys: 'Q', label: '画质与线路面板'),
+                      _ShortcutTile(keys: 'Backspace / P', label: '返回上一台'),
                       _ShortcutTile(keys: 'F', label: '收藏当前频道'),
                       _ShortcutTile(keys: '0 – 9', label: '台号直达'),
                       _ShortcutTile(keys: '+ / - / 滚轮', label: '调节音量'),
                       _ShortcutTile(keys: 'M', label: '静音开关'),
-                      _ShortcutTile(keys: 'H / Esc', label: '返回频道墙大厅'),
                       _ShortcutTile(keys: 'I', label: '视频诊断信息'),
                       _ShortcutTile(keys: 'Space', label: '暂停 / 继续'),
-                      _ShortcutTile(keys: 'F11 / Enter', label: '全屏切换'),
+                      _ShortcutTile(keys: 'Enter / F11', label: '全屏切换'),
                     ],
                   ),
                 ),
@@ -332,18 +360,12 @@ class SettingsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 18),
 
-            // Section 4: EPG Cache & Backup
-            const _SectionHeader(
-              icon: Icons.storage_rounded,
-              title: 'EPG 缓存与配置备份',
-            ),
+            // Section 4: Backup & EPG Cache
+            const _SectionHeader(icon: Icons.storage_rounded, title: '缓存与配置备份'),
             _SettingsCard(
               children: [
                 ListTile(
-                  leading: const Icon(
-                    Icons.event_note_outlined,
-                    color: AppTheme.accent,
-                  ),
+                  leading: Icon(Icons.event_note_outlined, color: c.primary),
                   title: const Text('SQLite 节目单缓存'),
                   subtitle: Text(
                     '当前订阅已索引 ${app.epgProgramCount} 条节目（保留 ${s.epgRetentionDays} 天）',
@@ -375,7 +397,7 @@ class SettingsScreen extends StatelessWidget {
     );
 
     if (embedded) {
-      return ColoredBox(color: AppTheme.bg, child: body);
+      return ColoredBox(color: c.surface, child: body);
     }
 
     return Scaffold(
@@ -393,18 +415,19 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppTheme.colorsOf(context);
     return Padding(
       padding: const EdgeInsets.only(left: 4, bottom: 8),
       child: Row(
         children: [
-          Icon(icon, size: 16, color: AppTheme.accent),
+          Icon(icon, size: 16, color: c.primary),
           const SizedBox(width: 6),
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-              color: AppTheme.accent,
+              fontWeight: FontWeight.w600,
+              color: c.primary,
             ),
           ),
         ],
@@ -420,11 +443,11 @@ class _SettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppTheme.colorsOf(context);
     return Container(
       decoration: BoxDecoration(
-        color: AppTheme.surfaceElevated,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppTheme.borderSubtle),
+        color: c.surfaceLow,
+        borderRadius: BorderRadius.circular(16),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(children: children),
@@ -445,6 +468,7 @@ class _OptionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppTheme.colorsOf(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Wrap(
@@ -459,19 +483,16 @@ class _OptionRow extends StatelessWidget {
             children: [
               Text(
                 title,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w500,
-                  color: AppTheme.textPrimary,
+                  color: c.onSurface,
                 ),
               ),
               const SizedBox(height: 2),
               Text(
                 subtitle,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppTheme.textMuted,
-                ),
+                style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
               ),
             ],
           ),
@@ -495,19 +516,25 @@ class _OptionPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      onSelected: (_) => onTap(),
-      labelStyle: TextStyle(
-        fontSize: 12,
-        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-        color: selected ? AppTheme.accent : AppTheme.textSecondary,
+    final c = AppTheme.colorsOf(context);
+    return Material(
+      color: selected ? c.primaryContainer : c.surfaceContainer,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              color: selected ? c.onPrimaryContainer : c.onSurfaceVar,
+            ),
+          ),
+        ),
       ),
-      backgroundColor: AppTheme.surface,
-      selectedColor: AppTheme.accentSoft,
-      side: BorderSide(color: selected ? AppTheme.accent : AppTheme.border),
-      visualDensity: VisualDensity.compact,
     );
   }
 }
@@ -520,30 +547,29 @@ class _ShortcutTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppTheme.colorsOf(context);
     return Container(
-      width: 196,
+      width: 192,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.borderSubtle),
+        color: c.surfaceContainer,
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
             decoration: BoxDecoration(
-              color: AppTheme.surfaceFocus,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: AppTheme.borderStrong),
+              color: c.surfaceHigh,
+              borderRadius: BorderRadius.circular(7),
             ),
             child: Text(
               keys,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'monospace',
                 fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.accent,
+                fontWeight: FontWeight.w600,
+                color: c.primary,
               ),
             ),
           ),
@@ -551,10 +577,7 @@ class _ShortcutTile extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: const TextStyle(
-                fontSize: 12,
-                color: AppTheme.textSecondary,
-              ),
+              style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
