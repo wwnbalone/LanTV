@@ -7,7 +7,7 @@ import 'ui/screens/home_player_screen.dart';
 import 'ui/state/app_controller.dart';
 import 'ui/theme/app_theme.dart';
 
-/// Root widget configuring Providers and dual Material 3 Tonal themes.
+/// Root widget configuring Providers and official Material 3 `ColorScheme.fromSeed` themes.
 class LanTvApp extends StatelessWidget {
   const LanTvApp({
     super.key,
@@ -33,16 +33,19 @@ class LanTvApp extends StatelessWidget {
           value: playbackController,
         ),
       ],
-      child: Selector<AppController, AppThemeModePref>(
-        selector: (_, c) => c.settings.themeModePref,
-        builder: (_, pref, _) => MaterialApp(
-          title: 'LanTV',
-          debugShowCheckedModeBanner: false,
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
-          themeMode: _toThemeMode(pref),
-          home: const HomePlayerScreen(),
-        ),
+      child: Selector<AppController, (AppThemeModePref, AppColorSeed)>(
+        selector: (_, c) => (c.settings.themeModePref, c.settings.colorSeed),
+        builder: (_, themePref, _) {
+          final (modePref, seed) = themePref;
+          return MaterialApp(
+            title: 'LanTV',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.light(seed),
+            darkTheme: AppTheme.dark(seed),
+            themeMode: _toThemeMode(modePref),
+            home: const HomePlayerScreen(),
+          );
+        },
       ),
     );
   }

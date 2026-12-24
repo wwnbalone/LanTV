@@ -155,6 +155,14 @@ void main() {
     await tester.tap(find.byIcon(Icons.light_mode_rounded));
     await tester.pumpAndSettle();
     expect(appController.settings.themeModePref, AppThemeModePref.light);
+
+    // Verify default official M3 baseline seed and switching to Google Blue
+    expect(appController.settings.colorSeed, AppColorSeed.m3Baseline);
+    await appController.updateSettings(
+      appController.settings.copyWith(colorSeed: AppColorSeed.googleBlue),
+    );
+    await tester.pumpAndSettle();
+    expect(appController.settings.colorSeed, AppColorSeed.googleBlue);
   });
 
   testWidgets(

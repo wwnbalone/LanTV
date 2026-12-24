@@ -19,6 +19,26 @@ enum AppThemeModePref {
   }
 }
 
+/// Official Material Design 3 recommended seed color presets.
+enum AppColorSeed {
+  m3Baseline(0xFF6750A4, 'M3 官方紫'),
+  googleBlue(0xFF0B57D0, 'Google 蓝'),
+  teal(0xFF006A6A, 'M3 青翠绿'),
+  indigo(0xFF3F51B5, 'M3 靛蓝'),
+  rose(0xFF9C4146, 'M3 暖绯红');
+
+  const AppColorSeed(this.seedValue, this.label);
+  final int seedValue;
+  final String label;
+
+  static AppColorSeed fromName(String? raw) {
+    return AppColorSeed.values.firstWhere(
+      (e) => e.name == raw,
+      orElse: () => AppColorSeed.m3Baseline,
+    );
+  }
+}
+
 /// Persistent application settings stored in SharedPreferences.
 class AppSettings {
   const AppSettings({
@@ -37,6 +57,7 @@ class AppSettings {
     this.defaultAspectRatio = AspectRatioMode.fit,
     this.mouseWheelVolume = true,
     this.themeModePref = AppThemeModePref.dark,
+    this.colorSeed = AppColorSeed.m3Baseline,
     this.showTvClock = true,
   });
 
@@ -55,6 +76,7 @@ class AppSettings {
   final AspectRatioMode defaultAspectRatio;
   final bool mouseWheelVolume;
   final AppThemeModePref themeModePref;
+  final AppColorSeed colorSeed;
   final bool showTvClock;
 
   AppSettings copyWith({
@@ -74,6 +96,7 @@ class AppSettings {
     AspectRatioMode? defaultAspectRatio,
     bool? mouseWheelVolume,
     AppThemeModePref? themeModePref,
+    AppColorSeed? colorSeed,
     bool? showTvClock,
   }) {
     return AppSettings(
@@ -93,6 +116,7 @@ class AppSettings {
       defaultAspectRatio: defaultAspectRatio ?? this.defaultAspectRatio,
       mouseWheelVolume: mouseWheelVolume ?? this.mouseWheelVolume,
       themeModePref: themeModePref ?? this.themeModePref,
+      colorSeed: colorSeed ?? this.colorSeed,
       showTvClock: showTvClock ?? this.showTvClock,
     );
   }
@@ -113,6 +137,7 @@ class AppSettings {
         'defaultAspectRatio': defaultAspectRatio.name,
         'mouseWheelVolume': mouseWheelVolume,
         'themeModePref': themeModePref.name,
+        'colorSeed': colorSeed.name,
         'showTvClock': showTvClock,
       };
 
@@ -139,6 +164,7 @@ class AppSettings {
       ),
       mouseWheelVolume: (map['mouseWheelVolume'] as bool?) ?? true,
       themeModePref: AppThemeModePref.fromName(map['themeModePref'] as String?),
+      colorSeed: AppColorSeed.fromName(map['colorSeed'] as String?),
       showTvClock: (map['showTvClock'] as bool?) ?? true,
     );
   }

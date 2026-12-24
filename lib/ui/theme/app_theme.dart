@@ -1,7 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Restrained Material 3 Tonal palette tokens inspired by Simple Live,
-/// IPTVnator, my-tv-0, open-tv, mytv-android, and M3UAndroid.
+import '../../core/models/app_settings.dart';
+
+/// Semantic wrapper over the official Material Design 3 `ColorScheme`
+/// generated via `ColorScheme.fromSeed`. Keeps tonal surface hierarchy,
+/// primary / secondary / tertiary harmony, and error roles strictly aligned
+/// with the official M3 HCT algorithm.
 class AppColors {
   const AppColors({
     required this.isDark,
@@ -17,6 +21,12 @@ class AppColors {
     required this.onPrimary,
     required this.primaryContainer,
     required this.onPrimaryContainer,
+    required this.secondary,
+    required this.secondaryContainer,
+    required this.onSecondaryContainer,
+    required this.tertiary,
+    required this.tertiaryContainer,
+    required this.onTertiaryContainer,
     required this.live,
     required this.online,
     required this.uhdGold,
@@ -36,130 +46,165 @@ class AppColors {
   final Color onPrimary;
   final Color primaryContainer;
   final Color onPrimaryContainer;
+  final Color secondary;
+  final Color secondaryContainer;
+  final Color onSecondaryContainer;
+  final Color tertiary;
+  final Color tertiaryContainer;
+  final Color onTertiaryContainer;
   final Color live;
   final Color online;
   final Color uhdGold;
   final Color overlay;
+
+  factory AppColors.fromScheme(ColorScheme scheme) {
+    final isDark = scheme.brightness == Brightness.dark;
+    return AppColors(
+      isDark: isDark,
+      surface: scheme.surface,
+      surfaceLow: scheme.surfaceContainerLow,
+      surfaceContainer: scheme.surfaceContainer,
+      surfaceHigh: scheme.surfaceContainerHigh,
+      surfaceHighest: scheme.surfaceContainerHighest,
+      onSurface: scheme.onSurface,
+      onSurfaceVar: scheme.onSurfaceVariant,
+      outlineVariant: scheme.outlineVariant,
+      primary: scheme.primary,
+      onPrimary: scheme.onPrimary,
+      primaryContainer: scheme.primaryContainer,
+      onPrimaryContainer: scheme.onPrimaryContainer,
+      secondary: scheme.secondary,
+      secondaryContainer: scheme.secondaryContainer,
+      onSecondaryContainer: scheme.onSecondaryContainer,
+      tertiary: scheme.tertiary,
+      tertiaryContainer: scheme.tertiaryContainer,
+      onTertiaryContainer: scheme.onTertiaryContainer,
+      live: scheme.error,
+      online: isDark ? const Color(0xFF81C995) : const Color(0xFF1E8E3E),
+      uhdGold: scheme.tertiary,
+      overlay: const Color(0xCC141218),
+    );
+  }
 }
 
-/// Unified Material 3 Tonal design system supporting Dark and Light themes.
-/// Video canvases always stay pure black (`Colors.black`) regardless of theme.
+/// Official Material Design 3 theme factory using `ColorScheme.fromSeed`.
+/// Defaults to the official M3 Baseline seed (`#6750A4`) and supports switching
+/// between 5 curated official M3 seed presets in Settings.
+/// Video canvases always remain pure black (`Colors.black`).
 class AppTheme {
   AppTheme._();
 
+  // Official M3 baseline dark tokens retained for dark-video overlays and
+  // backward-compatible references in legacy secondary widgets.
   static const AppColors darkColors = AppColors(
     isDark: true,
-    surface: Color(0xFF111317),
-    surfaceLow: Color(0xFF16191F),
-    surfaceContainer: Color(0xFF1C2027),
-    surfaceHigh: Color(0xFF242933),
-    surfaceHighest: Color(0xFF2C323E),
-    onSurface: Color(0xFFE5E7EC),
-    onSurfaceVar: Color(0xFF9AA2B1),
-    outlineVariant: Color(0x14FFFFFF),
-    primary: Color(0xFF9EC0E6),
-    onPrimary: Color(0xFF0E243B),
-    primaryContainer: Color(0xFF263B54),
-    onPrimaryContainer: Color(0xFFD6E5F7),
-    live: Color(0xFFE55C57),
-    online: Color(0xFF3CC484),
-    uhdGold: Color(0xFFDEB54E),
-    overlay: Color(0xCC101114),
+    surface: Color(0xFF141218),
+    surfaceLow: Color(0xFF1D1B20),
+    surfaceContainer: Color(0xFF211F26),
+    surfaceHigh: Color(0xFF2B2930),
+    surfaceHighest: Color(0xFF36343B),
+    onSurface: Color(0xFFE6E0E9),
+    onSurfaceVar: Color(0xFFCAC4D0),
+    outlineVariant: Color(0xFF49454F),
+    primary: Color(0xFFD0BCFF),
+    onPrimary: Color(0xFF381E72),
+    primaryContainer: Color(0xFF4F378B),
+    onPrimaryContainer: Color(0xFFEADDFF),
+    secondary: Color(0xFFCCC2DC),
+    secondaryContainer: Color(0xFF4A4458),
+    onSecondaryContainer: Color(0xFFE8DEF8),
+    tertiary: Color(0xFFEFB8C8),
+    tertiaryContainer: Color(0xFF633B48),
+    onTertiaryContainer: Color(0xFFFFD8E4),
+    live: Color(0xFFF2B8B5),
+    online: Color(0xFF81C995),
+    uhdGold: Color(0xFFEFB8C8),
+    overlay: Color(0xCC141218),
   );
 
   static const AppColors lightColors = AppColors(
     isDark: false,
-    surface: Color(0xFFF7F8FA),
-    surfaceLow: Color(0xFFFFFFFF),
-    surfaceContainer: Color(0xFFEFF1F5),
-    surfaceHigh: Color(0xFFE6E9EF),
-    surfaceHighest: Color(0xFFDCE0E8),
-    onSurface: Color(0xFF181B20),
-    onSurfaceVar: Color(0xFF5A616D),
-    outlineVariant: Color(0x1A181B20),
-    primary: Color(0xFF355A82),
+    surface: Color(0xFFFEF7FF),
+    surfaceLow: Color(0xFFF7F2FA),
+    surfaceContainer: Color(0xFFF3EDF7),
+    surfaceHigh: Color(0xFFECE6F0),
+    surfaceHighest: Color(0xFFE6E0E9),
+    onSurface: Color(0xFF1D1B20),
+    onSurfaceVar: Color(0xFF49454F),
+    outlineVariant: Color(0xFFCAC4D0),
+    primary: Color(0xFF6750A4),
     onPrimary: Color(0xFFFFFFFF),
-    primaryContainer: Color(0xFFD7E4F3),
-    onPrimaryContainer: Color(0xFF122E4B),
-    live: Color(0xFFD9433E),
-    online: Color(0xFF1F9D63),
-    uhdGold: Color(0xFFB8862B),
-    overlay: Color(0xCC101114),
+    primaryContainer: Color(0xFFEADDFF),
+    onPrimaryContainer: Color(0xFF21005D),
+    secondary: Color(0xFF625B71),
+    secondaryContainer: Color(0xFFE8DEF8),
+    onSecondaryContainer: Color(0xFF1D192B),
+    tertiary: Color(0xFF7D5260),
+    tertiaryContainer: Color(0xFFFFD8E4),
+    onTertiaryContainer: Color(0xFF31111D),
+    live: Color(0xFFB3261E),
+    online: Color(0xFF1E8E3E),
+    uhdGold: Color(0xFF7D5260),
+    overlay: Color(0xCC141218),
   );
 
   static AppColors colorsOf(BuildContext context) {
-    return Theme.of(context).brightness == Brightness.dark
-        ? darkColors
-        : lightColors;
+    return AppColors.fromScheme(Theme.of(context).colorScheme);
   }
 
-  // Backward-compatible static constants mapped to the restrained dark palette
-  // so legacy secondary widgets keep compiling cleanly without visual neon bloat.
-  static const Color bg = Color(0xFF111317);
-  static const Color surface = Color(0xFF16191F);
-  static const Color surfaceElevated = Color(0xFF1C2027);
-  static const Color surfaceFocus = Color(0xFF242933);
-  static const Color overlayBackdrop = Color(0xCC101114);
+  // Backward-compatible static constants mapped to the official M3 baseline dark scheme.
+  static const Color bg = Color(0xFF141218);
+  static const Color surface = Color(0xFF1D1B20);
+  static const Color surfaceElevated = Color(0xFF211F26);
+  static const Color surfaceFocus = Color(0xFF2B2930);
+  static const Color overlayBackdrop = Color(0xCC141218);
 
-  static const Color border = Color(0x14FFFFFF);
-  static const Color borderSubtle = Color(0x0FFFFFFF);
-  static const Color borderStrong = Color(0x26FFFFFF);
+  static const Color border = Color(0xFF49454F);
+  static const Color borderSubtle = Color(0x1FFFFFFF);
+  static const Color borderStrong = Color(0xFF938F99);
 
-  static const Color accent = Color(0xFF9EC0E6);
-  static const Color accentSoft = Color(0xFF263B54);
-  static const Color accentGlow = Color(0x339EC0E6);
+  static const Color accent = Color(0xFFD0BCFF);
+  static const Color accentSoft = Color(0xFF4F378B);
+  static const Color accentGlow = Color(0x33D0BCFF);
 
-  static const Color uhdGold = Color(0xFFDEB54E);
-  static const Color uhdGoldSoft = Color(0x22DEB54E);
-  static const Color hdCyan = Color(0xFF75B8DE);
-  static const Color hdCyanSoft = Color(0x2075B8DE);
-  static const Color sdSlate = Color(0xFF9AA2B1);
+  static const Color uhdGold = Color(0xFFEFB8C8);
+  static const Color uhdGoldSoft = Color(0xFF633B48);
+  static const Color hdCyan = Color(0xFFCCC2DC);
+  static const Color hdCyanSoft = Color(0xFF4A4458);
+  static const Color sdSlate = Color(0xFFCAC4D0);
 
-  static const Color liveRed = Color(0xFFE55C57);
-  static const Color liveRedSoft = Color(0x22E55C57);
-  static const Color catchupGreen = Color(0xFF3CC484);
-  static const Color catchupGreenSoft = Color(0x223CC484);
-  static const Color onlineGreen = Color(0xFF3CC484);
-  static const Color onlineGreenSoft = Color(0x223CC484);
-  static const Color warnAmber = Color(0xFFDEB54E);
+  static const Color liveRed = Color(0xFFF2B8B5);
+  static const Color liveRedSoft = Color(0xFF8C1D18);
+  static const Color catchupGreen = Color(0xFF81C995);
+  static const Color catchupGreenSoft = Color(0x2281C995);
+  static const Color onlineGreen = Color(0xFF81C995);
+  static const Color onlineGreenSoft = Color(0x2281C995);
+  static const Color warnAmber = Color(0xFFEFB8C8);
 
-  static const Color textPrimary = Color(0xFFE5E7EC);
-  static const Color textSecondary = Color(0xFF9AA2B1);
-  static const Color textMuted = Color(0xFF737C8C);
+  static const Color textPrimary = Color(0xFFE6E0E9);
+  static const Color textSecondary = Color(0xFFCAC4D0);
+  static const Color textMuted = Color(0xFF938F99);
 
-  static ThemeData dark() => _build(darkColors);
-  static ThemeData light() => _build(lightColors);
+  static ThemeData dark([AppColorSeed seed = AppColorSeed.m3Baseline]) =>
+      _build(seed, Brightness.dark);
 
-  static ThemeData _build(AppColors c) {
-    final scheme = ColorScheme(
-      brightness: c.isDark ? Brightness.dark : Brightness.light,
-      primary: c.primary,
-      onPrimary: c.onPrimary,
-      primaryContainer: c.primaryContainer,
-      onPrimaryContainer: c.onPrimaryContainer,
-      secondary: c.online,
-      onSecondary: c.isDark ? const Color(0xFF062115) : Colors.white,
-      secondaryContainer: c.surfaceHigh,
-      onSecondaryContainer: c.onSurface,
-      tertiary: c.uhdGold,
-      onTertiary: c.isDark ? const Color(0xFF281E04) : Colors.white,
-      error: c.live,
-      onError: Colors.white,
-      surface: c.surface,
-      onSurface: c.onSurface,
-      onSurfaceVariant: c.onSurfaceVar,
-      outline: c.outlineVariant,
-      outlineVariant: c.outlineVariant,
+  static ThemeData light([AppColorSeed seed = AppColorSeed.m3Baseline]) =>
+      _build(seed, Brightness.light);
+
+  static ThemeData _build(AppColorSeed seed, Brightness brightness) {
+    final scheme = ColorScheme.fromSeed(
+      seedColor: Color(seed.seedValue),
+      brightness: brightness,
     );
 
     return ThemeData(
       useMaterial3: true,
-      brightness: scheme.brightness,
+      brightness: brightness,
       colorScheme: scheme,
-      scaffoldBackgroundColor: c.surface,
-      canvasColor: c.surfaceLow,
+      scaffoldBackgroundColor: scheme.surface,
+      canvasColor: scheme.surfaceContainerLow,
       cardTheme: CardThemeData(
-        color: c.surfaceLow,
+        color: scheme.surfaceContainerLow,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
@@ -167,20 +212,20 @@ class AppTheme {
         ),
       ),
       appBarTheme: AppBarTheme(
-        backgroundColor: c.surfaceLow,
-        foregroundColor: c.onSurface,
+        backgroundColor: scheme.surfaceContainerLow,
+        foregroundColor: scheme.onSurface,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
       ),
       dividerTheme: DividerThemeData(
-        color: c.outlineVariant,
+        color: scheme.outlineVariant,
         thickness: 1,
         space: 1,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: c.surfaceContainer,
+        fillColor: scheme.surfaceContainer,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         border: OutlineInputBorder(
@@ -193,15 +238,13 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: c.primary, width: 1.4),
+          borderSide: BorderSide(color: scheme.primary, width: 1.6),
         ),
-        labelStyle: TextStyle(color: c.onSurfaceVar, fontSize: 13),
-        hintStyle: TextStyle(color: c.onSurfaceVar, fontSize: 13),
+        labelStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+        hintStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: c.primary,
-          foregroundColor: c.onPrimary,
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -211,8 +254,7 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: c.onSurface,
-          side: BorderSide(color: c.outlineVariant),
+          side: BorderSide(color: scheme.outlineVariant),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -221,73 +263,78 @@ class AppTheme {
         ),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: c.surfaceHighest,
-        contentTextStyle: TextStyle(color: c.onSurface, fontSize: 13),
+        backgroundColor: scheme.inverseSurface,
+        contentTextStyle:
+            TextStyle(color: scheme.onInverseSurface, fontSize: 13),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
         ),
       ),
       tabBarTheme: TabBarThemeData(
-        labelColor: c.primary,
-        unselectedLabelColor: c.onSurfaceVar,
-        indicatorColor: c.primary,
-        dividerColor: c.outlineVariant,
+        labelColor: scheme.primary,
+        unselectedLabelColor: scheme.onSurfaceVariant,
+        indicatorColor: scheme.primary,
+        dividerColor: scheme.outlineVariant,
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: c.surfaceLow,
-        elevation: 8,
+        backgroundColor: scheme.surfaceContainerHigh,
+        elevation: 6,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: c.outlineVariant),
+          borderRadius: BorderRadius.circular(24),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: c.surfaceLow,
-        indicatorColor: c.primaryContainer,
+        backgroundColor: scheme.surfaceContainer,
+        indicatorColor: scheme.secondaryContainer,
         elevation: 0,
-        height: 64,
+        height: 68,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
             fontSize: 12,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected ? c.onSurface : c.onSurfaceVar,
+            color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
             size: 22,
-            color: selected ? c.onPrimaryContainer : c.onSurfaceVar,
+            color: selected
+                ? scheme.onSecondaryContainer
+                : scheme.onSurfaceVariant,
           );
         }),
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return c.onPrimary;
-          return c.onSurfaceVar;
+          if (states.contains(WidgetState.selected)) return scheme.onPrimary;
+          return scheme.outline;
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return c.primary;
-          return c.surfaceHigh;
+          if (states.contains(WidgetState.selected)) return scheme.primary;
+          return scheme.surfaceContainerHighest;
         }),
-        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return Colors.transparent;
+          return scheme.outline;
+        }),
       ),
       sliderTheme: SliderThemeData(
-        activeTrackColor: c.primary,
-        inactiveTrackColor: c.surfaceHighest,
-        thumbColor: c.primary,
-        overlayColor: c.primaryContainer.withValues(alpha: 0.35),
-        trackHeight: 3.5,
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+        activeTrackColor: scheme.primary,
+        inactiveTrackColor: scheme.surfaceContainerHighest,
+        thumbColor: scheme.primary,
+        overlayColor: scheme.primary.withValues(alpha: 0.14),
+        trackHeight: 4,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: c.surfaceContainer,
-        selectedColor: c.primaryContainer,
-        labelStyle: TextStyle(color: c.onSurface, fontSize: 12),
-        side: BorderSide.none,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+        backgroundColor: scheme.surfaceContainerLow,
+        selectedColor: scheme.secondaryContainer,
+        labelStyle: TextStyle(color: scheme.onSurface, fontSize: 12),
+        side: BorderSide(color: scheme.outlineVariant),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
   }

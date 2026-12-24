@@ -65,24 +65,6 @@ class _Monogram extends StatelessWidget {
   final double height;
   final double borderRadius;
 
-  static const _darkPalette = <Color>[
-    Color(0xFF9EC0E6),
-    Color(0xFF75B8DE),
-    Color(0xFF6BC9A3),
-    Color(0xFFDEB54E),
-    Color(0xFFD69A8A),
-    Color(0xFFBFA8E6),
-  ];
-
-  static const _lightPalette = <Color>[
-    Color(0xFF355A82),
-    Color(0xFF286C8C),
-    Color(0xFF1F7A59),
-    Color(0xFF9B6D16),
-    Color(0xFFA0483B),
-    Color(0xFF5D4B8C),
-  ];
-
   String _shortLabel(String raw) {
     final clean = raw.trim().toUpperCase();
     if (clean.isEmpty) return 'TV';
@@ -96,9 +78,12 @@ class _Monogram extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
-    final palette = c.isDark ? _darkPalette : _lightPalette;
     final hash = name.codeUnits.fold<int>(0, (acc, e) => acc + e);
-    final fg = palette[hash % palette.length];
+    final (bg, fg) = switch (hash % 3) {
+      0 => (c.primaryContainer, c.onPrimaryContainer),
+      1 => (c.secondaryContainer, c.onSecondaryContainer),
+      _ => (c.tertiaryContainer, c.onTertiaryContainer),
+    };
     final label = _shortLabel(name);
 
     return Container(
@@ -106,7 +91,7 @@ class _Monogram extends StatelessWidget {
       height: height,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: c.surfaceHigh,
+        color: bg,
         borderRadius: BorderRadius.circular(borderRadius),
       ),
       child: Text(

@@ -139,6 +139,22 @@ class SettingsScreen extends StatelessWidget {
                   ],
                 ),
                 const Divider(),
+                _OptionRow(
+                  title: 'Material 3 主题配色',
+                  subtitle: '采用官方 ColorScheme.fromSeed HCT 算法动态生成',
+                  children: [
+                    for (final seed in AppColorSeed.values)
+                      _OptionPill(
+                        label: seed.label,
+                        swatch: Color(seed.seedValue),
+                        selected: s.colorSeed == seed,
+                        onTap: () => app.updateSettings(
+                          s.copyWith(colorSeed: seed),
+                        ),
+                      ),
+                  ],
+                ),
+                const Divider(),
                 SwitchListTile(
                   title: const Text('TV / 全屏右上角显示实时时钟'),
                   subtitle: Text(
@@ -508,11 +524,13 @@ class _OptionPill extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.swatch,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final Color? swatch;
 
   @override
   Widget build(BuildContext context) {
@@ -525,13 +543,35 @@ class _OptionPill extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected ? c.onPrimaryContainer : c.onSurfaceVar,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (swatch != null) ...[
+                Container(
+                  width: 11,
+                  height: 11,
+                  decoration: BoxDecoration(
+                    color: swatch,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: selected
+                          ? c.onPrimaryContainer.withValues(alpha: 0.45)
+                          : Colors.transparent,
+                      width: 1.2,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  color: selected ? c.onPrimaryContainer : c.onSurfaceVar,
+                ),
+              ),
+            ],
           ),
         ),
       ),

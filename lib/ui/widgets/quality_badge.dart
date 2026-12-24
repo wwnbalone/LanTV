@@ -28,13 +28,13 @@ class QualityBadge extends StatelessWidget {
     final Color fg;
     if (onDarkVideo) {
       bg = Colors.white.withValues(alpha: 0.16);
-      fg = isUhd ? const Color(0xFFF3D486) : Colors.white;
+      fg = isUhd ? const Color(0xFFFFD8E4) : Colors.white;
     } else if (isUhd) {
-      bg = c.uhdGold.withValues(alpha: c.isDark ? 0.20 : 0.16);
-      fg = c.uhdGold;
+      bg = c.tertiaryContainer;
+      fg = c.onTertiaryContainer;
     } else if (upper.contains('1080P')) {
-      bg = c.primaryContainer;
-      fg = c.onPrimaryContainer;
+      bg = c.secondaryContainer;
+      fg = c.onSecondaryContainer;
     } else {
       bg = c.surfaceHigh;
       fg = c.onSurfaceVar;
