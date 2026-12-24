@@ -630,13 +630,15 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                     ),
                     if (active != null && !active.isDemo)
                       Text(
-                        probe?.ok == true
-                            ? '在线 ${probe!.latencyMs}ms'
+                        probe != null && probe.reachable && probe.isReady
+                            ? '在线 ${probe.latencyMs}ms'
                             : '待检测',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: probe?.ok == true ? c.online : c.onSurfaceVar,
+                          color: (probe != null && probe.reachable && probe.isReady)
+                              ? c.online
+                              : c.onSurfaceVar,
                         ),
                       ),
                   ],

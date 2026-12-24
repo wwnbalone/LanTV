@@ -326,7 +326,7 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
     if (key == LogicalKeyboardKey.keyA) {
       widget.app.playback.cycleAspectRatio();
       _showToast(
-        '画面比例：${widget.app.playback.aspectRatioMode.label}',
+        '画面比例：${widget.app.playback.aspectRatioMode.displayName}',
         icon: Icons.aspect_ratio_rounded,
       );
       return KeyEventResult.handled;
@@ -342,7 +342,7 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
   }
 
   String? _digitFromKey(LogicalKeyboardKey key) {
-    const map = <LogicalKeyboardKey, String>{
+    final map = <LogicalKeyboardKey, String>{
       LogicalKeyboardKey.digit0: '0',
       LogicalKeyboardKey.digit1: '1',
       LogicalKeyboardKey.digit2: '2',
@@ -458,10 +458,10 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
     final active = app.activeSubscription;
     final probe = app.activeServerStatus;
     final isDemo = active?.isDemo == true;
-    final isOnline = isDemo || (probe?.ok ?? false);
+    final isOnline = isDemo || ((probe?.reachable ?? false) && (probe?.isReady ?? false));
     final serverLabel = isDemo
         ? '演示源 · ${app.allChannels.length} 台'
-        : probe != null && probe.ok
+        : probe != null && probe.reachable && probe.isReady
             ? '${probe.latencyMs > 0 ? '${probe.latencyMs}ms · ' : ''}${app.allChannels.length} 台'
             : active != null
                 ? '${app.allChannels.length} 台'

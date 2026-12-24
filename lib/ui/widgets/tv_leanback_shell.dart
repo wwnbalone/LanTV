@@ -206,7 +206,7 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
   }
 
   String? _digitFromKey(LogicalKeyboardKey key) {
-    const map = <LogicalKeyboardKey, String>{
+    final map = <LogicalKeyboardKey, String>{
       LogicalKeyboardKey.digit0: '0',
       LogicalKeyboardKey.digit1: '1',
       LogicalKeyboardKey.digit2: '2',
