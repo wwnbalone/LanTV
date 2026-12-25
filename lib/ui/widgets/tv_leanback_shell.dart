@@ -157,7 +157,10 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
       return KeyEventResult.handled;
     }
 
-    if (key == LogicalKeyboardKey.keyS || key == LogicalKeyboardKey.keyM) {
+    if (key == LogicalKeyboardKey.keyS ||
+        key == LogicalKeyboardKey.keyM ||
+        key == LogicalKeyboardKey.contextMenu ||
+        key == LogicalKeyboardKey.settings) {
       widget.onOpenSettings();
       return KeyEventResult.handled;
     }
@@ -453,6 +456,59 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
         clipBehavior: Clip.antiAlias,
         child: Column(
           children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.10),
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Text(
+                    'LanTV ${app.appVersion.displayVersion}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white70,
+                    ),
+                  ),
+                  const Spacer(),
+                  FocusableCard(
+                    tvInvertedFocus: false,
+                    borderRadius: 10,
+                    backgroundColor: Colors.white.withValues(alpha: 0.10),
+                    borderColor: Colors.white.withValues(alpha: 0.16),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    onPressed: widget.onOpenSettings,
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.settings_rounded,
+                          size: 14,
+                          color: Colors.white,
+                        ),
+                        SizedBox(width: 5),
+                        Text(
+                          '设置',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
             Expanded(
               child: Row(
                 children: [

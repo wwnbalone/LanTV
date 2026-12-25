@@ -31,6 +31,7 @@ class FlutterWindow : public Win32Window {
   void SetFullscreen(bool enabled);
   void SetAlwaysOnTop(bool enabled);
   void SetWindowTitleUtf8(const std::string& title_utf8);
+  bool OpenUrlUtf8(const std::string& url_utf8);
 
   // The project to run.
   flutter::DartProject project_;

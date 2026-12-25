@@ -6,11 +6,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/app_settings.dart';
 import '../../core/models/channel.dart';
+import '../../core/network/app_update_service.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 import 'channel_logo.dart';
 import 'quality_badge.dart';
+import 'update_check_dialog.dart';
 
 enum _PhoneViewMode { browse, portraitPlayer, landscapeFullscreen }
 
@@ -819,7 +821,88 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: widget.onOpenSettings,
               ),
+              Divider(height: 1, color: c.outlineVariant),
+              Builder(
+                builder: (_) {
+                  final last = app.lastUpdateResult;
+                  final hasUpdate = last?.hasUpdate == true;
+                  final isChecking = app.isCheckingUpdate;
+                  final subtitleText = isChecking
+                      ? '正在检查更新…'
+                      : hasUpdate && last != null
+                          ? '发现新版本 ${last.displayLatestVersion}'
+                          : last?.status == UpdateCheckStatus.upToDate
+                              ? '当前已是最新版本'
+                              : '当前版本 ${app.appVersion.displayVersion}';
+
+                  return ListTile(
+                    leading: Icon(
+                      hasUpdate
+                          ? Icons.new_releases_rounded
+                          : Icons.system_update_outlined,
+                      color: c.primary,
+                    ),
+                    title: const Text('检查版本更新'),
+                    subtitle: Text(
+                      subtitleText,
+                      style: TextStyle(
+                        color: hasUpdate ? c.primary : null,
+                      ),
+                    ),
+                    trailing: isChecking
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (hasUpdate && last != null)
+                                Container(
+                                  margin: const EdgeInsets.only(right: 4),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: c.primaryContainer,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    last.displayLatestVersion,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.onPrimaryContainer,
+                                    ),
+                                  ),
+                                ),
+                              const Icon(Icons.chevron_right_rounded),
+                            ],
+                          ),
+                    onTap: isChecking
+                        ? null
+                        : () {
+                            if (hasUpdate && last != null) {
+                              unawaited(
+                                showUpdateResultDialog(context, app, last),
+                              );
+                            } else {
+                              unawaited(runManualUpdateCheck(context, app));
+                            }
+                          },
+                  );
+                },
+              ),
             ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        Center(
+          child: Text(
+            'LanTV ${app.appVersion.detailedVersion}',
+            style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
           ),
         ),
       ],

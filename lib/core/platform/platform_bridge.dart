@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../models/app_version_info.dart';
+
 /// Lightweight platform channel bridge replacing heavy native window plugins.
 class PlatformBridge {
   PlatformBridge._();
@@ -10,6 +12,13 @@ class PlatformBridge {
   static const MethodChannel _channel = MethodChannel('lan_iptv/platform');
 
   static bool? _cachedIsTv;
+  static AppVersionInfo? _cachedAppVersion;
+
+  @visibleForTesting
+  static void resetCache() {
+    _cachedIsTv = null;
+    _cachedAppVersion = null;
+  }
 
   /// Returns true on Android TV / Leanback devices.
   static Future<bool> isAndroidTv() async {
@@ -25,6 +34,44 @@ class PlatformBridge {
       _cachedIsTv = false;
     }
     return _cachedIsTv!;
+  }
+
+  /// Reads installed application version metadata from the native platform.
+  static Future<AppVersionInfo> getAppVersion() async {
+    if (_cachedAppVersion != null) return _cachedAppVersion!;
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isWindows)) {
+      return AppVersionInfo.fallback;
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>(
+        'getAppVersion',
+      );
+      if (raw != null) {
+        _cachedAppVersion = AppVersionInfo.fromMap(raw);
+        return _cachedAppVersion!;
+      }
+    } catch (_) {}
+    return AppVersionInfo.fallback;
+  }
+
+  /// Opens an external HTTP/HTTPS URL using the OS default handler.
+  static Future<bool> openUrl(String url) async {
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isWindows)) {
+      return false;
+    }
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    try {
+      final launched = await _channel.invokeMethod<bool>(
+        'openUrl',
+        {'url': uri.toString()},
+      );
+      return launched ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Toggles native borderless fullscreen on Windows (and system bars on Android).

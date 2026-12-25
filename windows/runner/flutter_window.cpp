@@ -1,5 +1,7 @@
 #include "flutter_window.h"
 
+#include <shellapi.h>
+
 #include <flutter/standard_method_codec.h>
 
 #include <optional>
@@ -100,6 +102,52 @@ void FlutterWindow::SetupPlatformChannel() {
           return;
         }
 
+        if (call.method_name() == "getAppVersion") {
+#if defined(FLUTTER_VERSION)
+          std::string raw_version = FLUTTER_VERSION;
+#else
+          std::string raw_version;
+#endif
+          std::string version = raw_version;
+          std::string build_number;
+          const size_t plus_pos = raw_version.find('+');
+          if (plus_pos != std::string::npos) {
+            version = raw_version.substr(0, plus_pos);
+            build_number = raw_version.substr(plus_pos + 1);
+          }
+#if defined(FLUTTER_VERSION_BUILD)
+          if (build_number.empty()) {
+            const int build_val = FLUTTER_VERSION_BUILD;
+            if (build_val > 0) {
+              build_number = std::to_string(build_val);
+            }
+          }
+#endif
+          flutter::EncodableMap info;
+          info[flutter::EncodableValue("version")] =
+              flutter::EncodableValue(version);
+          info[flutter::EncodableValue("buildNumber")] =
+              flutter::EncodableValue(build_number);
+          info[flutter::EncodableValue("supportedAbis")] =
+              flutter::EncodableValue(flutter::EncodableList{});
+          result->Success(flutter::EncodableValue(info));
+          return;
+        }
+
+        if (call.method_name() == "openUrl") {
+          bool launched = false;
+          if (args) {
+            auto it = args->find(flutter::EncodableValue("url"));
+            if (it != args->end()) {
+              if (const auto* url = std::get_if<std::string>(&it->second)) {
+                launched = OpenUrlUtf8(*url);
+              }
+            }
+          }
+          result->Success(flutter::EncodableValue(launched));
+          return;
+        }
+
         result->NotImplemented();
       });
 }
@@ -160,6 +208,26 @@ void FlutterWindow::SetWindowTitleUtf8(const std::string& title_utf8) {
                         static_cast<int>(title_utf8.size()), wide_title.data(),
                         wide_len);
   ::SetWindowTextW(hwnd, wide_title.c_str());
+}
+
+bool FlutterWindow::OpenUrlUtf8(const std::string& url_utf8) {
+  if (url_utf8.rfind("https://", 0) != 0 &&
+      url_utf8.rfind("http://", 0) != 0) {
+    return false;
+  }
+  int wide_len = ::MultiByteToWideChar(
+      CP_UTF8, 0, url_utf8.c_str(), static_cast<int>(url_utf8.size()),
+      nullptr, 0);
+  if (wide_len <= 0) {
+    return false;
+  }
+  std::wstring wide_url(static_cast<size_t>(wide_len), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, url_utf8.c_str(),
+                        static_cast<int>(url_utf8.size()), wide_url.data(),
+                        wide_len);
+  HINSTANCE res = ::ShellExecuteW(GetHandle(), L"open", wide_url.c_str(),
+                                  nullptr, nullptr, SW_SHOWNORMAL);
+  return reinterpret_cast<INT_PTR>(res) > 32;
 }
 
 void FlutterWindow::OnDestroy() {

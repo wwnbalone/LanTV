@@ -11,6 +11,7 @@ import '../widgets/desktop_workbench_shell.dart';
 import '../widgets/phone_live_shell.dart';
 import '../widgets/quality_badge.dart';
 import '../widgets/tv_leanback_shell.dart';
+import '../widgets/update_check_dialog.dart';
 import 'settings_screen.dart';
 import 'subscriptions_screen.dart';
 
@@ -307,7 +308,27 @@ class _WelcomeEmptyScreen extends StatelessWidget {
                         letterSpacing: -0.3,
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.surfaceContainer,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        app.appVersion.displayVersion,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w500,
+                          color: c.onSurfaceVar,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     Text(
                       '简洁、极速的跨平台局域网直播播放器\n原生支持 IPTV Manager v2 / v1、rtp2httpd 与多画质秒切',
                       style: TextStyle(
@@ -355,6 +376,22 @@ class _WelcomeEmptyScreen extends StatelessWidget {
                             ? null
                             : () => unawaited(app.loadDemoBeijingUnicom()),
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      icon: app.isCheckingUpdate
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.system_update_outlined, size: 16),
+                      label: Text(
+                        app.isCheckingUpdate ? '正在检查更新…' : '检查版本更新',
+                      ),
+                      onPressed: app.isCheckingUpdate
+                          ? null
+                          : () => unawaited(runManualUpdateCheck(context, app)),
                     ),
                   ],
                 ),

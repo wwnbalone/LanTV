@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../core/models/app_settings.dart';
+import '../../core/models/app_version_info.dart';
 import '../../core/models/channel.dart';
 import '../../core/models/epg_program.dart';
 import '../../core/models/subscription.dart';
+import '../../core/network/app_update_service.dart';
 import '../../core/network/config_backup_service.dart';
 import '../../core/network/lan_probe_service.dart';
 import '../../core/platform/platform_bridge.dart';
@@ -22,15 +24,25 @@ class AppController extends ChangeNotifier {
     required this.settingsRepo,
     required this.playback,
     this.autoDetectPlatformTv = true,
-  });
+    AppUpdateService? updateService,
+    AppVersionInfo? initialAppVersion,
+  })  : _updateService = updateService ?? AppUpdateService(),
+        _hasInitialAppVersion = initialAppVersion != null,
+        _appVersion = initialAppVersion ?? AppVersionInfo.fallback;
 
   final AppDatabase db;
   final SubscriptionRepository subscriptionRepo;
   final SettingsRepository settingsRepo;
   final IptvPlaybackController playback;
   final bool autoDetectPlatformTv;
+  final AppUpdateService _updateService;
+  final bool _hasInitialAppVersion;
 
   AppSettings _settings = const AppSettings();
+  AppVersionInfo _appVersion;
+  bool _isCheckingUpdate = false;
+  AppUpdateCheckResult? _lastUpdateResult;
+  Future<AppUpdateCheckResult>? _inFlightUpdateCheck;
   bool _platformIsTv = false;
   bool _initialized = false;
   bool _isSyncing = false;
@@ -68,6 +80,9 @@ class AppController extends ChangeNotifier {
   String get epgWarning => _epgWarning;
   LanProbeResult? get activeServerStatus => _activeServerStatus;
   AppSettings get settings => _settings;
+  AppVersionInfo get appVersion => _appVersion;
+  bool get isCheckingUpdate => _isCheckingUpdate;
+  AppUpdateCheckResult? get lastUpdateResult => _lastUpdateResult;
   bool get isTvMode => _settings.tvModeOverride ?? _platformIsTv;
 
   List<Subscription> get subscriptions => _subscriptions;
@@ -113,6 +128,9 @@ class AppController extends ChangeNotifier {
     if (autoDetectPlatformTv) {
       _platformIsTv = await PlatformBridge.isAndroidTv();
     }
+    if (!_hasInitialAppVersion) {
+      _appVersion = await PlatformBridge.getAppVersion();
+    }
     await reloadSubscriptions();
     _initialized = true;
     notifyListeners();
@@ -139,6 +157,33 @@ class AppController extends ChangeNotifier {
     _errorBanner = '';
     _epgWarning = '';
     notifyListeners();
+  }
+
+  /// Manually checks GitHub Releases for a newer version of LanTV.
+  /// Never called automatically on app startup.
+  Future<AppUpdateCheckResult> checkForUpdate() {
+    final existing = _inFlightUpdateCheck;
+    if (existing != null) return existing;
+
+    final future = _performUpdateCheck();
+    _inFlightUpdateCheck = future;
+    return future;
+  }
+
+  Future<AppUpdateCheckResult> _performUpdateCheck() async {
+    _isCheckingUpdate = true;
+    notifyListeners();
+    try {
+      final result = await _updateService.checkForUpdate(
+        currentVersion: _appVersion,
+      );
+      _lastUpdateResult = result;
+      return result;
+    } finally {
+      _isCheckingUpdate = false;
+      _inFlightUpdateCheck = null;
+      notifyListeners();
+    }
   }
 
   Future<void> probeActiveServer() async {

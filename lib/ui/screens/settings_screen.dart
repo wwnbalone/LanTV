@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/models/app_settings.dart';
 import '../../core/models/playback_state.dart';
+import '../../core/network/app_update_service.dart';
 import '../../core/regions/region_registry.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
+import '../widgets/update_check_dialog.dart';
 
 /// Restrained Material 3 Tonal settings screen supporting Dark & Light themes.
 class SettingsScreen extends StatelessWidget {
@@ -407,6 +411,132 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ],
             ),
+            const SizedBox(height: 18),
+
+            // Section 5: About & Updates
+            const _SectionHeader(icon: Icons.info_outline_rounded, title: '关于与更新'),
+            _SettingsCard(
+              children: [
+                Builder(
+                  builder: (_) {
+                    final v = app.appVersion;
+                    final abi = v.primaryAbi;
+                    return ListTile(
+                      leading: Icon(Icons.live_tv_rounded, color: c.primary),
+                      title: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('LanTV'),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.primaryContainer,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              v.displayVersion,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontFamily: 'monospace',
+                                fontWeight: FontWeight.w600,
+                                color: c.onPrimaryContainer,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      subtitle: Text(
+                        '当前版本 ${v.detailedVersion}${abi.isNotEmpty ? ' · $abi' : ''}',
+                        style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
+                      ),
+                    );
+                  },
+                ),
+                const Divider(),
+                Builder(
+                  builder: (_) {
+                    final last = app.lastUpdateResult;
+                    final hasUpdate = last?.hasUpdate == true;
+                    final isChecking = app.isCheckingUpdate;
+                    final subtitleText = isChecking
+                        ? '正在检查 GitHub 最新发行版…'
+                        : hasUpdate
+                            ? '点击查看更新内容与下载地址'
+                            : last?.status == UpdateCheckStatus.upToDate
+                                ? '当前已是最新版本 (${app.appVersion.displayVersion})'
+                                : last?.isError == true
+                                    ? last!.errorMessage
+                                    : '手动检查 GitHub 最新发行版';
+
+                    void handleTap() {
+                      if (isChecking) return;
+                      if (hasUpdate && last != null) {
+                        unawaited(showUpdateResultDialog(context, app, last));
+                      } else {
+                        unawaited(runManualUpdateCheck(context, app));
+                      }
+                    }
+
+                    return ListTile(
+                      leading: Icon(
+                        hasUpdate
+                            ? Icons.new_releases_rounded
+                            : Icons.system_update_outlined,
+                        color: c.primary,
+                      ),
+                      title: Text(
+                        hasUpdate && last != null
+                            ? '发现新版本 ${last.displayLatestVersion}'
+                            : '检查版本更新',
+                      ),
+                      subtitle: Text(
+                        subtitleText,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: hasUpdate ? c.primary : c.onSurfaceVar,
+                        ),
+                      ),
+                      trailing: isChecking
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : hasUpdate
+                              ? FilledButton(
+                                  onPressed: handleTap,
+                                  child: const Text('查看更新'),
+                                )
+                              : OutlinedButton(
+                                  onPressed: handleTap,
+                                  child: const Text('检查更新'),
+                                ),
+                      onTap: isChecking ? null : handleTap,
+                    );
+                  },
+                ),
+                const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.open_in_new_rounded),
+                  title: const Text('GitHub 发行版主页'),
+                  subtitle: Text(
+                    'github.com/wwnbalone/LanTV/releases',
+                    style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => unawaited(
+                    openUrlWithFallback(
+                      context,
+                      AppUpdateService.releasesPageUrl,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
       ),
@@ -460,11 +590,9 @@ class _SettingsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: c.surfaceLow,
-        borderRadius: BorderRadius.circular(16),
-      ),
+    return Material(
+      color: c.surfaceLow,
+      borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: Column(children: children),
     );
@@ -589,13 +717,14 @@ class _ShortcutTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
     return Container(
-      width: 192,
+      constraints: const BoxConstraints(minWidth: 192, maxWidth: 260),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
         color: c.surfaceContainer,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -614,7 +743,7 @@ class _ShortcutTile extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Expanded(
+          Flexible(
             child: Text(
               label,
               style: TextStyle(fontSize: 12, color: c.onSurfaceVar),

@@ -494,6 +494,30 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
               letterSpacing: -0.2,
             ),
           ),
+          const SizedBox(width: 6),
+          Tooltip(
+            message: '当前版本 ${app.appVersion.detailedVersion} · 打开系统设置检查更新',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: widget.onOpenSettings,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: c.surfaceContainer,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  app.appVersion.displayVersion,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                    fontWeight: FontWeight.w500,
+                    color: c.onSurfaceVar,
+                  ),
+                ),
+              ),
+            ),
+          ),
           const SizedBox(width: 10),
           Flexible(
             flex: 0,
