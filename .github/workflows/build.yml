@@ -39,6 +39,29 @@ jobs:
           channel: 'stable'
           cache: true
       - run: flutter pub get
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+            cat <<EOF > android/key.properties
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+            echo "Configured Android release signing keystore."
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "::error::Missing ANDROID_KEYSTORE_BASE64 secret for release tag build."
+            exit 1
+          else
+            echo "No release keystore secret configured; falling back to debug signing for non-release build."
+          fi
       - run: flutter build apk --release --split-per-abi
       - run: flutter build apk --release
       - name: Stage Android release APKs
