@@ -12,6 +12,7 @@ import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 import 'channel_logo.dart';
 import 'quality_badge.dart';
+import 'quality_switcher_sheet.dart';
 import 'update_check_dialog.dart';
 
 enum _PhoneViewMode { browse, portraitPlayer, landscapeFullscreen }
@@ -45,6 +46,8 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   static const Duration _controlsAutoHideDelay = Duration(milliseconds: 3500);
 
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _landscapeChannelScrollCtrl = ScrollController();
+  final ScrollController _portraitChannelScrollCtrl = ScrollController();
 
   _PhoneViewMode _viewMode = _PhoneViewMode.browse;
   int _navIndex = 0; // 0: 直播, 1: 收藏, 2: 我的
@@ -52,11 +55,13 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   bool _portraitControlsVisible = true;
   bool _landscapeControlsVisible = true;
   bool _landscapeDrawerOpen = false;
+  bool _landscapeQualityOpen = false;
   bool _enteredLandscapeManually = false;
   bool _dragOnLeftSide = true;
   double _brightnessLevel = 1.0; // 0.25..1.0 overlay simulation
   String _gestureHudText = '';
   IconData _gestureHudIcon = Icons.volume_up_rounded;
+  String _lastShownStatusNotice = '';
   Orientation? _lastOrientation;
 
   Timer? _gestureHudTimer;
@@ -69,9 +74,31 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   @override
   void initState() {
     super.initState();
+    widget.app.playback.addListener(_onPlaybackNoticeCheck);
+    _lastShownStatusNotice = widget.app.playback.statusNotice;
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant PhoneLiveShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app.playback != widget.app.playback) {
+      oldWidget.app.playback.removeListener(_onPlaybackNoticeCheck);
+      widget.app.playback.addListener(_onPlaybackNoticeCheck);
+      _lastShownStatusNotice = widget.app.playback.statusNotice;
+    }
+  }
+
+  void _onPlaybackNoticeCheck() {
+    final notice = widget.app.playback.statusNotice;
+    if (notice == _lastShownStatusNotice) return;
+    _lastShownStatusNotice = notice;
+    if (!mounted || notice.isEmpty) return;
+    if (_viewMode != _PhoneViewMode.browse && !widget.app.playback.isDemoPlayback) {
+      _showGestureHud(notice, Icons.swap_horiz_rounded);
+    }
   }
 
   @override
@@ -92,6 +119,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
         _enteredLandscapeManually = false;
         _landscapeControlsVisible = true;
         _landscapeDrawerOpen = false;
+        _landscapeQualityOpen = false;
       });
       unawaited(PlatformBridge.setFullscreen(true));
       _scheduleControlsHide();
@@ -103,21 +131,26 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       setState(() {
         _viewMode = _PhoneViewMode.portraitPlayer;
         _landscapeDrawerOpen = false;
+        _landscapeQualityOpen = false;
         _portraitControlsVisible = true;
       });
       unawaited(PlatformBridge.setFullscreen(false));
       _schedulePortraitControlsHide();
+      _scrollPortraitToActive();
     }
   }
 
   @override
   void dispose() {
+    widget.app.playback.removeListener(_onPlaybackNoticeCheck);
     _gestureHudTimer?.cancel();
     _portraitControlsHideTimer?.cancel();
     _controlsHideTimer?.cancel();
     _orientationUnlockTimer?.cancel();
     _clockTimer?.cancel();
     _searchCtrl.dispose();
+    _landscapeChannelScrollCtrl.dispose();
+    _portraitChannelScrollCtrl.dispose();
     if (_viewMode == _PhoneViewMode.landscapeFullscreen) {
       unawaited(PlatformBridge.setFullscreen(false));
     }
@@ -138,10 +171,12 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     setState(() {
       _viewMode = _PhoneViewMode.portraitPlayer;
       _landscapeDrawerOpen = false;
+      _landscapeQualityOpen = false;
       _enteredLandscapeManually = false;
       _portraitControlsVisible = true;
     });
     _schedulePortraitControlsHide();
+    _scrollPortraitToActive();
   }
 
   void _returnToBrowse() {
@@ -152,6 +187,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     setState(() {
       _viewMode = _PhoneViewMode.browse;
       _landscapeDrawerOpen = false;
+      _landscapeQualityOpen = false;
       _enteredLandscapeManually = false;
     });
     if (wasFullscreen) {
@@ -168,6 +204,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       _enteredLandscapeManually = manualLock;
       _landscapeControlsVisible = true;
       _landscapeDrawerOpen = false;
+      _landscapeQualityOpen = false;
     });
     unawaited(PlatformBridge.setFullscreen(true));
     if (manualLock) {
@@ -187,6 +224,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     setState(() {
       _viewMode = _PhoneViewMode.portraitPlayer;
       _landscapeDrawerOpen = false;
+      _landscapeQualityOpen = false;
       _enteredLandscapeManually = false;
       _portraitControlsVisible = true;
     });
@@ -202,6 +240,67 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       }
     });
     _schedulePortraitControlsHide();
+    _scrollPortraitToActive();
+  }
+
+  static const double _landscapeChannelItemExtent = 46.0;
+  static const double _portraitChannelItemExtent = 52.0;
+
+  void _openLandscapeDrawer() {
+    final app = widget.app;
+    final ch = app.playback.currentChannel;
+    if (ch != null) {
+      app.ensureChannelVisibleInFilter(ch);
+      if (app.searchQuery.isEmpty && _searchCtrl.text.isNotEmpty) {
+        _searchCtrl.clear();
+      }
+    }
+    _controlsHideTimer?.cancel();
+    setState(() {
+      _landscapeQualityOpen = false;
+      _landscapeDrawerOpen = true;
+    });
+    _scrollLandscapeDrawerToActive();
+  }
+
+  void _scrollLandscapeDrawerToActive() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_landscapeDrawerOpen ||
+          !_landscapeChannelScrollCtrl.hasClients) {
+        return;
+      }
+      final ch = widget.app.playback.currentChannel;
+      if (ch == null) return;
+      final idx =
+          widget.app.filteredChannels.indexWhere((item) => item.id == ch.id);
+      if (idx < 0) return;
+      final pos = _landscapeChannelScrollCtrl.position;
+      final target = (idx * _landscapeChannelItemExtent -
+              pos.viewportDimension * 0.35)
+          .clamp(0.0, pos.maxScrollExtent);
+      _landscapeChannelScrollCtrl.jumpTo(target);
+    });
+  }
+
+  void _scrollPortraitToActive() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _viewMode != _PhoneViewMode.portraitPlayer ||
+          !_portraitChannelScrollCtrl.hasClients) {
+        return;
+      }
+      final ch = widget.app.playback.currentChannel;
+      if (ch == null) return;
+      final idx =
+          widget.app.filteredChannels.indexWhere((item) => item.id == ch.id);
+      if (idx < 0) return;
+      final pos = _portraitChannelScrollCtrl.position;
+      final target =
+          (idx * _portraitChannelItemExtent - pos.viewportDimension * 0.35)
+              .clamp(0.0, pos.maxScrollExtent);
+      _portraitChannelScrollCtrl.jumpTo(target);
+    });
   }
 
   void _schedulePortraitControlsHide() {
@@ -228,7 +327,8 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     _controlsHideTimer = Timer(_controlsAutoHideDelay, () {
       if (mounted &&
           _viewMode == _PhoneViewMode.landscapeFullscreen &&
-          !_landscapeDrawerOpen) {
+          !_landscapeDrawerOpen &&
+          !_landscapeQualityOpen) {
         setState(() => _landscapeControlsVisible = false);
       }
     });
@@ -275,7 +375,10 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_viewMode == _PhoneViewMode.landscapeFullscreen) {
-          if (_landscapeDrawerOpen) {
+          if (_landscapeQualityOpen) {
+            setState(() => _landscapeQualityOpen = false);
+            if (_landscapeControlsVisible) _scheduleControlsHide();
+          } else if (_landscapeDrawerOpen) {
             setState(() => _landscapeDrawerOpen = false);
             if (_landscapeControlsVisible) _scheduleControlsHide();
           } else {
@@ -1218,6 +1321,8 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
 
           Expanded(
             child: ListView.builder(
+              controller: _portraitChannelScrollCtrl,
+              itemExtent: _portraitChannelItemExtent,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               itemCount: app.filteredChannels.length,
               itemBuilder: (context, idx) {
@@ -1318,6 +1423,11 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                 key: const Key('landscape_player_tap_area'),
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
+                  if (_landscapeQualityOpen) {
+                    setState(() => _landscapeQualityOpen = false);
+                    if (_landscapeControlsVisible) _scheduleControlsHide();
+                    return;
+                  }
                   if (_landscapeDrawerOpen) {
                     setState(() => _landscapeDrawerOpen = false);
                     if (_landscapeControlsVisible) _scheduleControlsHide();
@@ -1489,14 +1599,28 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                               ),
                               onPressed: () {
                                 if (ch != null && ch.sources.length > 1) {
-                                  final next =
-                                      (playback.activeSourceIndex + 1) %
-                                          ch.sources.length;
-                                  app.switchSourceLine(next);
+                                  _controlsHideTimer?.cancel();
+                                  setState(() {
+                                    _landscapeDrawerOpen = false;
+                                    _landscapeQualityOpen =
+                                        !_landscapeQualityOpen;
+                                  });
+                                  if (!_landscapeQualityOpen) {
+                                    _scheduleControlsHide();
+                                  }
+                                } else {
+                                  _showGestureHud(
+                                    '当前频道仅有一路直播源',
+                                    Icons.high_quality_rounded,
+                                  );
+                                  _scheduleControlsHide();
                                 }
-                                _scheduleControlsHide();
                               },
-                              child: Text(src.displayTag),
+                              child: Text(
+                                ch != null && ch.sources.length > 1
+                                    ? '${src.displayTag} ▾'
+                                    : src.displayTag,
+                              ),
                             ),
                           const Spacer(),
                           FilledButton.tonal(
@@ -1506,11 +1630,14 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                               foregroundColor: Colors.white,
                             ),
                             onPressed: () {
-                              _controlsHideTimer?.cancel();
-                              setState(
-                                () => _landscapeDrawerOpen =
-                                    !_landscapeDrawerOpen,
-                              );
+                              if (_landscapeDrawerOpen) {
+                                setState(() => _landscapeDrawerOpen = false);
+                                if (_landscapeControlsVisible) {
+                                  _scheduleControlsHide();
+                                }
+                              } else {
+                                _openLandscapeDrawer();
+                              }
                             },
                             child: const Text('选台'),
                           ),
@@ -1573,6 +1700,8 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                           ),
                           Expanded(
                             child: ListView.builder(
+                              controller: _landscapeChannelScrollCtrl,
+                              itemExtent: _landscapeChannelItemExtent,
                               itemCount: app.filteredChannels.length,
                               itemBuilder: (context, idx) {
                                 final item = app.filteredChannels[idx];
@@ -1590,21 +1719,23 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                                       child: Padding(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 10,
-                                          vertical: 9,
                                         ),
-                                        child: Text(
-                                          item.name,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: active
-                                                ? FontWeight.w700
-                                                : FontWeight.w500,
-                                            color: active
-                                                ? Colors.black
-                                                : Colors.white,
+                                        child: Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(
+                                            item.name,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: active
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: active
+                                                  ? Colors.black
+                                                  : Colors.white,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                           ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
                                     ),
@@ -1616,6 +1747,33 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                         ],
                       ),
                     ),
+                  ),
+                ),
+
+              // Direct resolution/source switcher overlay
+              if (_landscapeQualityOpen)
+                Positioned.fill(
+                  child: QualitySwitcherOverlay(
+                    controller: app,
+                    onSelected: (idx) {
+                      final selected = ch != null &&
+                              idx >= 0 &&
+                              idx < ch.sources.length
+                          ? ch.sources[idx].displayTag
+                          : '';
+                      if (selected.isNotEmpty) {
+                        _showGestureHud(
+                          '已切换画质：$selected',
+                          Icons.high_quality_rounded,
+                        );
+                      }
+                    },
+                    onClose: () {
+                      setState(() => _landscapeQualityOpen = false);
+                      if (_landscapeControlsVisible) {
+                        _scheduleControlsHide();
+                      }
+                    },
                   ),
                 ),
             ],

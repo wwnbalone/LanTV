@@ -42,6 +42,8 @@ class MediaKitPlayerEngine implements PlayerEngine {
   bool _volumeInitialized = false;
   Timer? _metaTimerFast;
   Timer? _metaTimerLate;
+  int _streamGeneration = 0;
+  bool _isOpeningStream = false;
   bool _disposed = false;
 
   @override
@@ -54,6 +56,27 @@ class MediaKitPlayerEngine implements PlayerEngine {
     if (_disposed) return;
     _state = next;
     _controller.add(next);
+  }
+
+  static bool _isFatalFfmpegError(String text) {
+    if (text.startsWith('tcp:')) return true;
+    final lower = text.toLowerCase();
+    const fatalTokens = [
+      'http',
+      'server returned',
+      'connection',
+      'timed out',
+      'timeout',
+      'refused',
+      'failed to open',
+      'unable to open',
+      'end of file',
+      'broken pipe',
+    ];
+    for (final token in fatalTokens) {
+      if (lower.contains(token)) return true;
+    }
+    return false;
   }
 
   void _subscribe() {
@@ -72,11 +95,23 @@ class MediaKitPlayerEngine implements PlayerEngine {
     _subs.add(_player.stream.volume.listen((vol) {
       _emit(_state.copyWith(volume: vol));
     }));
-    _subs.add(_player.stream.error.listen((err) {
-      if (err.trim().isEmpty) return;
+    // Use structured logs instead of stream.error so non-fatal vd/ad decoder
+    // messages (mid-GOP join, hwdec fallback, audio resync) and old-stream
+    // teardown logs during openStream() never trigger false auto-failovers.
+    _subs.add(_player.stream.log.listen((log) {
+      if (_isOpeningStream) return;
+      if (log.level.trim() != 'error') return;
+      final text = log.text.trim();
+      if (text.isEmpty) return;
+      final prefix = log.prefix.trim();
+      final isFatalPrefix = prefix == 'file' ||
+          prefix == 'stream' ||
+          prefix == 'cplayer' ||
+          (prefix == 'ffmpeg' && _isFatalFfmpegError(text));
+      if (!isFatalPrefix) return;
       _emit(
         _state.copyWith(
-          errorMessage: err,
+          errorMessage: text,
           diagnostics: PlaybackDiagnostics(
             videoCodec: _state.diagnostics.videoCodec,
             audioCodec: _state.diagnostics.audioCodec,
@@ -86,7 +121,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
             hwdecCurrent: _state.diagnostics.hwdecCurrent,
             bitrateKbps: _state.diagnostics.bitrateKbps,
             activeUrl: _activeUrl,
-            lastError: err,
+            lastError: text,
           ),
         ),
       );
@@ -236,6 +271,8 @@ class MediaKitPlayerEngine implements PlayerEngine {
     required PlaybackMode mode,
     required AppSettings settings,
   }) async {
+    final gen = ++_streamGeneration;
+    _isOpeningStream = true;
     _activeUrl = url;
     _metaTimerFast?.cancel();
     _metaTimerLate?.cancel();
@@ -248,15 +285,23 @@ class MediaKitPlayerEngine implements PlayerEngine {
         diagnostics: PlaybackDiagnostics(activeUrl: url),
       ),
     );
-    await applySettings(settings, mode: mode);
-    await _player.open(
-      Media(
-        url,
-        httpHeaders: headers.isEmpty ? null : headers,
-      ),
-      play: true,
-    );
-    _scheduleMetadataRefresh(url);
+    try {
+      await applySettings(settings, mode: mode);
+      if (gen != _streamGeneration || _disposed) return;
+      await _player.open(
+        Media(
+          url,
+          httpHeaders: headers.isEmpty ? null : headers,
+        ),
+        play: true,
+      );
+      if (gen != _streamGeneration || _disposed) return;
+      _scheduleMetadataRefresh(url);
+    } finally {
+      if (gen == _streamGeneration) {
+        _isOpeningStream = false;
+      }
+    }
   }
 
   Future<void> _refreshDecoderMetadata() async {

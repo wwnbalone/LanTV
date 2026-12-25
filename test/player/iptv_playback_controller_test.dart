@@ -18,6 +18,8 @@ class FakePlayerEngine implements PlayerEngine {
   final List<String> openedUrls = [];
   final List<PlaybackMode> openedModes = [];
   final List<Duration> nativeSeeks = [];
+  int stopCalls = 0;
+  Completer<void>? pendingOpen;
 
   @override
   Stream<EngineState> get stateStream => _ctrl.stream;
@@ -39,6 +41,9 @@ class FakePlayerEngine implements PlayerEngine {
   }) async {
     openedUrls.add(url);
     openedModes.add(mode);
+    if (pendingOpen != null) {
+      await pendingOpen!.future;
+    }
   }
 
   @override
@@ -68,7 +73,9 @@ class FakePlayerEngine implements PlayerEngine {
   Future<void> setVolume(double volume) async {}
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async {
+    stopCalls++;
+  }
 
   @override
   Future<void> togglePlayPause() async {}
@@ -214,5 +221,173 @@ void main() {
     engine.emitState(const EngineState(errorMessage: '504 Gateway Timeout'));
     await Future<void>.delayed(Duration.zero);
     expect(engine.openedUrls.length, 2);
+  });
+
+  test('non-fatal decoder errors do not trigger auto-failover', () async {
+    final engine = FakePlayerEngine();
+    final ctrl = IptvPlaybackController(engine: engine, enableWakelock: false);
+    addTearDown(() async {
+      ctrl.dispose();
+      await engine.dispose();
+    });
+
+    const multiCh = Channel(
+      id: 21,
+      subscriptionId: 1,
+      channelNumber: 2,
+      name: 'CCTV-4K',
+      sources: [
+        ChannelSource(url: 'http://iptv.local:8080/rtp/239.3.1.21:8000', qualityTag: '4K HDR'),
+        ChannelSource(url: 'http://iptv.local:8080/rtp/239.3.1.22:8000', qualityTag: '1080P'),
+      ],
+    );
+
+    await ctrl.playLive(subscription: sub, channel: multiCh);
+    expect(engine.openedUrls.length, 1);
+
+    for (final msg in const [
+      'Error while decoding frame',
+      'Invalid data found when processing input',
+      'Hardware decoding failed, falling back',
+    ]) {
+      engine.emitState(EngineState(errorMessage: msg));
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    expect(ctrl.activeSourceIndex, 0);
+    expect(engine.openedUrls.length, 1);
+  });
+
+  test('errors emitted while openStream is in progress do not trigger auto-failover', () async {
+    final engine = FakePlayerEngine();
+    final ctrl = IptvPlaybackController(engine: engine, enableWakelock: false);
+    addTearDown(() async {
+      ctrl.dispose();
+      await engine.dispose();
+    });
+
+    const multiCh = Channel(
+      id: 22,
+      subscriptionId: 1,
+      channelNumber: 3,
+      name: 'CCTV-5',
+      sources: [
+        ChannelSource(url: 'http://iptv.local:8080/rtp/239.3.1.23:8000', qualityTag: '4K'),
+        ChannelSource(url: 'http://iptv.local:8080/rtp/239.3.1.24:8000', qualityTag: '1080P'),
+      ],
+    );
+
+    engine.pendingOpen = Completer<void>();
+    final playFuture = ctrl.playLive(subscription: sub, channel: multiCh);
+    await Future<void>.delayed(Duration.zero);
+
+    // Emit error while old stream teardown / openStream is still pending.
+    engine.emitState(const EngineState(errorMessage: '502 Bad Gateway'));
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.activeSourceIndex, 0);
+    expect(engine.openedUrls.length, 1);
+
+    engine.pendingOpen!.complete();
+    await playFuture;
+    expect(ctrl.activeSourceIndex, 0);
+    expect(engine.openedUrls.length, 1);
+  });
+
+  test('non-network error while already playing decoded frames does not trigger failover', () async {
+    final engine = FakePlayerEngine();
+    final ctrl = IptvPlaybackController(engine: engine, enableWakelock: false);
+    addTearDown(() async {
+      ctrl.dispose();
+      await engine.dispose();
+    });
+
+    const multiCh = Channel(
+      id: 23,
+      subscriptionId: 1,
+      channelNumber: 4,
+      name: 'CCTV-6',
+      sources: [
+        ChannelSource(url: 'http://iptv.local:8080/rtp/239.3.1.25:8000', qualityTag: '4K'),
+        ChannelSource(url: 'http://iptv.local:8080/rtp/239.3.1.26:8000', qualityTag: '1080P'),
+      ],
+    );
+
+    await ctrl.playLive(subscription: sub, channel: multiCh);
+    engine.emitState(
+      const EngineState(
+        isPlaying: true,
+        isBuffering: false,
+        diagnostics: PlaybackDiagnostics(width: 1920, height: 1080),
+        errorMessage: 'some transient internal warning',
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(ctrl.activeSourceIndex, 0);
+    expect(engine.openedUrls.length, 1);
+  });
+
+  test('failover cooldown prevents instantaneous cascade across 3+ sources', () async {
+    final engine = FakePlayerEngine();
+    final ctrl = IptvPlaybackController(
+      engine: engine,
+      enableWakelock: false,
+      failoverCooldown: const Duration(milliseconds: 250),
+    );
+    addTearDown(() async {
+      ctrl.dispose();
+      await engine.dispose();
+    });
+
+    const multiCh = Channel(
+      id: 24,
+      subscriptionId: 1,
+      channelNumber: 5,
+      name: 'BRTV',
+      sources: [
+        ChannelSource(url: 'http://iptv.local:8080/rtp/239.3.1.31:8000', qualityTag: '4K HDR'),
+        ChannelSource(url: 'http://iptv.local:8080/rtp/239.3.1.32:8000', qualityTag: '4K SDR'),
+        ChannelSource(url: 'http://iptv.local:8080/rtp/239.3.1.33:8000', qualityTag: '1080P'),
+      ],
+    );
+
+    await ctrl.playLive(subscription: sub, channel: multiCh);
+    expect(ctrl.activeSourceIndex, 0);
+
+    // First fatal error triggers immediate failover to index 1.
+    engine.emitState(const EngineState(errorMessage: '502 Bad Gateway'));
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.activeSourceIndex, 1);
+    expect(engine.openedUrls.length, 2);
+
+    // Immediate second fatal error is delayed by cooldown (no instant cascade).
+    engine.emitState(const EngineState(errorMessage: '503 Service Unavailable'));
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(ctrl.activeSourceIndex, 1);
+    expect(engine.openedUrls.length, 2);
+
+    // After cooldown expires, second failover runs.
+    await Future<void>.delayed(const Duration(milliseconds: 260));
+    expect(ctrl.activeSourceIndex, 2);
+    expect(engine.openedUrls.length, 3);
+  });
+
+  test('clearCurrentChannel stops engine and clears active selection', () async {
+    final engine = FakePlayerEngine();
+    final ctrl = IptvPlaybackController(engine: engine, enableWakelock: false);
+    addTearDown(() async {
+      ctrl.dispose();
+      await engine.dispose();
+    });
+
+    await ctrl.playLive(subscription: sub, channel: channel);
+    expect(ctrl.currentChannel, isNotNull);
+    expect(ctrl.activeResolvedUrl, isNotEmpty);
+
+    await ctrl.clearCurrentChannel();
+    expect(ctrl.currentChannel, isNull);
+    expect(ctrl.subscription, isNull);
+    expect(ctrl.activeResolvedUrl, isEmpty);
+    expect(engine.stopCalls, 1);
   });
 }

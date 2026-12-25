@@ -135,10 +135,11 @@ class AppController extends ChangeNotifier {
     _initialized = true;
     notifyListeners();
 
-    // Auto-resume last watched channel if available.
+    // Auto-resume last watched channel if available. Only boot straight into
+    // channel 1 automatically on Android TV leanback mode.
     final active = _activeSubscription;
     if (active != null && active.id != null && _allChannels.isNotEmpty) {
-      Channel initial = _allChannels.first;
+      Channel? initial;
       if (_settings.resumeLastChannel) {
         final lastId = await subscriptionRepo.getLastWatchedChannelId(active.id!);
         if (lastId != null) {
@@ -146,7 +147,12 @@ class AppController extends ChangeNotifier {
           if (hit.isNotEmpty) initial = hit.first;
         }
       }
-      await playChannel(initial);
+      if (initial == null && isTvMode) {
+        initial = _allChannels.first;
+      }
+      if (initial != null) {
+        await playChannel(initial);
+      }
       if (!active.isDemo) {
         unawaited(probeActiveServer());
       }
@@ -443,16 +449,45 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> switchSourceLine(int sourceIndex) async {
-    final ch = playback.currentChannel;
-    if (ch?.id != null) {
-      await subscriptionRepo.setPreferredSource(ch!.id!, sourceIndex);
+  /// Ensures [channel] is present in [filteredChannels] when opening a
+  /// channel list drawer so the currently playing channel can be scrolled into view.
+  void ensureChannelVisibleInFilter(Channel channel) {
+    if (_filteredChannels.any((c) => c.id == channel.id)) return;
+    _searchQuery = '';
+    _qualityFilter = 'all';
+    _applyChannelFilter();
+    if (!_filteredChannels.any((c) => c.id == channel.id)) {
+      _selectedGroup = _groups.contains(channel.groupTitle)
+          ? channel.groupTitle
+          : '全部';
+      _applyChannelFilter();
     }
-    await playback.switchSource(sourceIndex);
     notifyListeners();
   }
 
-  Future<void> loadDemoBeijingUnicom() async {
+  Future<void> switchSourceLine(int sourceIndex) async {
+    final ch = playback.currentChannel;
+    if (ch == null || ch.sources.isEmpty) return;
+    final safeIdx = sourceIndex.clamp(0, ch.sources.length - 1);
+    if (safeIdx == playback.activeSourceIndex &&
+        playback.engineState.errorMessage.isEmpty) {
+      return;
+    }
+    if (ch.id != null) {
+      final listIdx = _allChannels.indexWhere((c) => c.id == ch.id);
+      if (listIdx >= 0) {
+        _allChannels[listIdx] =
+            _allChannels[listIdx].copyWith(preferredSourceIndex: safeIdx);
+        _applyChannelFilter();
+      }
+      // Persist asynchronously so slow SQLite writes never stall source switching.
+      unawaited(subscriptionRepo.setPreferredSource(ch.id!, safeIdx));
+    }
+    await playback.switchSource(safeIdx);
+    notifyListeners();
+  }
+
+  Future<void> loadDemoBeijingUnicom({bool autoPlay = true}) async {
     _isSyncing = true;
     _syncStatus = '正在载入北京联通演示源与 7 天节目单...';
     _errorBanner = '';
@@ -462,7 +497,7 @@ class AppController extends ChangeNotifier {
       _selectedGroup = '全部';
       _searchQuery = '';
       await reloadSubscriptions();
-      if (_allChannels.isNotEmpty && demo.id != null) {
+      if (autoPlay && _allChannels.isNotEmpty && demo.id != null) {
         await playChannel(_allChannels.first);
       }
       _syncStatus = '演示源已就绪（${_allChannels.length} 个频道）';
@@ -478,6 +513,7 @@ class AppController extends ChangeNotifier {
     Subscription subscription, {
     bool activate = true,
     bool syncNow = true,
+    bool autoPlay = false,
   }) async {
     _isSyncing = true;
     _syncStatus = '正在保存订阅...';
@@ -503,8 +539,16 @@ class AppController extends ChangeNotifier {
         );
       }
       await reloadSubscriptions();
-      if (activate && _allChannels.isNotEmpty) {
-        await playChannel(_allChannels.first);
+      if (activate) {
+        if (autoPlay && _allChannels.isNotEmpty) {
+          await playChannel(_allChannels.first);
+        } else if (playback.currentChannel != null) {
+          final currentId = playback.currentChannel!.id;
+          final stillPresent = _allChannels.any((c) => c.id == currentId);
+          if (playback.subscription?.id != savedId || !stillPresent) {
+            await playback.clearCurrentChannel();
+          }
+        }
       }
       if (activate && !saved.isDemo) {
         unawaited(probeActiveServer());
@@ -519,15 +563,21 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> activateSubscription(int subscriptionId) async {
+  Future<void> activateSubscription(
+    int subscriptionId, {
+    bool autoPlay = false,
+  }) async {
     await subscriptionRepo.setActive(subscriptionId);
     _selectedGroup = '全部';
     _qualityFilter = 'all';
     _searchQuery = '';
     _epgWarning = '';
     await reloadSubscriptions();
-    if (_allChannels.isNotEmpty) {
+    if (autoPlay && _allChannels.isNotEmpty) {
       await playChannel(_allChannels.first);
+    } else if (playback.currentChannel != null &&
+        playback.subscription?.id != subscriptionId) {
+      await playback.clearCurrentChannel();
     }
     unawaited(probeActiveServer());
   }
@@ -541,6 +591,9 @@ class AppController extends ChangeNotifier {
   Future<void> deleteSubscription(int subscriptionId) async {
     await subscriptionRepo.delete(subscriptionId);
     await reloadSubscriptions();
+    if (playback.subscription?.id == subscriptionId) {
+      await playback.clearCurrentChannel();
+    }
   }
 
   Future<void> updateSettings(AppSettings next) async {

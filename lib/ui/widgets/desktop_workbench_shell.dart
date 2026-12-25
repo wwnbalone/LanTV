@@ -43,6 +43,11 @@ class DesktopWorkbenchShell extends StatefulWidget {
 
 class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
   final FocusNode _focusNode = FocusNode();
+  final ScrollController _sidebarChannelScrollCtrl = ScrollController();
+  final ScrollController _fullscreenChannelScrollCtrl = ScrollController();
+  final GlobalKey _activeSidebarItemKey = GlobalKey();
+
+  static const double _fullscreenChannelItemExtent = 58.0;
 
   bool _sidebarOpen = true;
   bool _isFullscreen = false;
@@ -50,11 +55,13 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
   bool _showPalette = false;
   bool _showQualityOverlay = false;
   bool _fullscreenHudVisible = false;
+  bool _fullscreenDrawerOpen = false;
   bool _volumeHudVisible = false;
   double _lastNonZeroVolume = 80;
   String _toastMessage = '';
   IconData _toastIcon = Icons.info_outline_rounded;
   String _zapDigits = '';
+  String _lastShownStatusNotice = '';
 
   Timer? _toastTimer;
   Timer? _volumeHudTimer;
@@ -64,17 +71,45 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
   @override
   void initState() {
     super.initState();
+    widget.app.playback.addListener(_onPlaybackNoticeCheck);
+    _lastShownStatusNotice = widget.app.playback.statusNotice;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focusNode.requestFocus();
+      if (mounted) {
+        _focusNode.requestFocus();
+        _scrollSidebarToActive();
+      }
     });
   }
 
   @override
+  void didUpdateWidget(covariant DesktopWorkbenchShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app.playback != widget.app.playback) {
+      oldWidget.app.playback.removeListener(_onPlaybackNoticeCheck);
+      widget.app.playback.addListener(_onPlaybackNoticeCheck);
+      _lastShownStatusNotice = widget.app.playback.statusNotice;
+    }
+  }
+
+  void _onPlaybackNoticeCheck() {
+    final notice = widget.app.playback.statusNotice;
+    if (notice == _lastShownStatusNotice) return;
+    _lastShownStatusNotice = notice;
+    if (!mounted || notice.isEmpty || widget.app.playback.isDemoPlayback) {
+      return;
+    }
+    _showToast(notice, icon: Icons.swap_horiz_rounded);
+  }
+
+  @override
   void dispose() {
+    widget.app.playback.removeListener(_onPlaybackNoticeCheck);
     _toastTimer?.cancel();
     _volumeHudTimer?.cancel();
     _fullscreenHudTimer?.cancel();
     _zapTimer?.cancel();
+    _sidebarChannelScrollCtrl.dispose();
+    _fullscreenChannelScrollCtrl.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -124,17 +159,117 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
     final next = !_isFullscreen;
     setState(() {
       _isFullscreen = next;
+      _fullscreenDrawerOpen = false;
       if (next) _showFullscreenHudTemporarily();
     });
     unawaited(PlatformBridge.setFullscreen(next));
+    if (!next && _sidebarOpen) {
+      _scrollSidebarToActive();
+    }
+  }
+
+  void _toggleSidebar() {
+    final next = !_sidebarOpen;
+    setState(() => _sidebarOpen = next);
+    if (next) _scrollSidebarToActive();
+  }
+
+  void _openFullscreenDrawer() {
+    final ch = widget.app.playback.currentChannel;
+    if (ch != null) {
+      widget.app.ensureChannelVisibleInFilter(ch);
+    }
+    _fullscreenHudTimer?.cancel();
+    setState(() {
+      _showQualityOverlay = false;
+      _fullscreenDrawerOpen = true;
+      _fullscreenHudVisible = true;
+    });
+    _scrollFullscreenDrawerToActive();
+  }
+
+  void _toggleFullscreenDrawer() {
+    if (_fullscreenDrawerOpen) {
+      setState(() => _fullscreenDrawerOpen = false);
+      _showFullscreenHudTemporarily();
+    } else {
+      _openFullscreenDrawer();
+    }
+  }
+
+  void _scrollFullscreenDrawerToActive() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_fullscreenDrawerOpen ||
+          !_fullscreenChannelScrollCtrl.hasClients) {
+        return;
+      }
+      final ch = widget.app.playback.currentChannel;
+      if (ch == null) return;
+      final idx =
+          widget.app.filteredChannels.indexWhere((item) => item.id == ch.id);
+      if (idx < 0) return;
+      final pos = _fullscreenChannelScrollCtrl.position;
+      final target = (idx * _fullscreenChannelItemExtent -
+              pos.viewportDimension * 0.35)
+          .clamp(0.0, pos.maxScrollExtent);
+      _fullscreenChannelScrollCtrl.jumpTo(target);
+    });
+  }
+
+  void _scrollSidebarToActive() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _isFullscreen ||
+          !_sidebarOpen ||
+          !_sidebarChannelScrollCtrl.hasClients) {
+        return;
+      }
+      final ch = widget.app.playback.currentChannel;
+      if (ch == null) return;
+      final idx =
+          widget.app.filteredChannels.indexWhere((item) => item.id == ch.id);
+      if (idx < 0) return;
+      final pos = _sidebarChannelScrollCtrl.position;
+      final estTarget = (idx * 62.0 - pos.viewportDimension * 0.35)
+          .clamp(0.0, pos.maxScrollExtent);
+      _sidebarChannelScrollCtrl.jumpTo(estTarget);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _activeSidebarItemKey.currentContext;
+        if (mounted && !_isFullscreen && _sidebarOpen && ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.35,
+            duration: Duration.zero,
+          );
+        }
+      });
+    });
+  }
+
+  void _openQualityPicker() {
+    final ch = widget.app.playback.currentChannel;
+    if (ch == null || ch.sources.isEmpty) return;
+    if (ch.sources.length <= 1) {
+      _showToast('当前频道仅有一路直播源', icon: Icons.high_quality_rounded);
+      return;
+    }
+    _fullscreenHudTimer?.cancel();
+    setState(() {
+      _fullscreenDrawerOpen = false;
+      _showQualityOverlay = true;
+    });
   }
 
   void _showFullscreenHudTemporarily() {
     if (!_isFullscreen) return;
     setState(() => _fullscreenHudVisible = true);
     _fullscreenHudTimer?.cancel();
+    if (_fullscreenDrawerOpen || _showQualityOverlay) return;
     _fullscreenHudTimer = Timer(const Duration(milliseconds: 3000), () {
-      if (mounted) setState(() => _fullscreenHudVisible = false);
+      if (mounted && !_fullscreenDrawerOpen && !_showQualityOverlay) {
+        setState(() => _fullscreenHudVisible = false);
+      }
     });
   }
 
@@ -152,22 +287,6 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
       widget.app.updateSettings(
         widget.app.settings.copyWith(themeModePref: next),
       ),
-    );
-  }
-
-  void _cycleQuality() {
-    final playback = widget.app.playback;
-    final ch = playback.currentChannel;
-    if (ch == null || ch.sources.isEmpty) return;
-    if (ch.sources.length == 1) {
-      _showToast('当前频道仅有一路直播源', icon: Icons.high_quality_rounded);
-      return;
-    }
-    final nextIdx = (playback.activeSourceIndex + 1) % ch.sources.length;
-    widget.app.switchSourceLine(nextIdx);
-    _showToast(
-      '已切换画质：${ch.sources[nextIdx].displayTag}',
-      icon: Icons.high_quality_rounded,
     );
   }
 
@@ -239,19 +358,27 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
         setState(() => _showQualityOverlay = false);
         return KeyEventResult.handled;
       }
+      if (_fullscreenDrawerOpen) {
+        setState(() => _fullscreenDrawerOpen = false);
+        return KeyEventResult.handled;
+      }
       if (_isFullscreen) {
         _toggleFullscreen();
         return KeyEventResult.handled;
       }
       if (!_sidebarOpen) {
-        setState(() => _sidebarOpen = true);
+        _toggleSidebar();
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
     }
 
     if (key == LogicalKeyboardKey.keyL) {
-      setState(() => _sidebarOpen = !_sidebarOpen);
+      if (_isFullscreen) {
+        _toggleFullscreenDrawer();
+      } else {
+        _toggleSidebar();
+      }
       return KeyEventResult.handled;
     }
 
@@ -436,14 +563,24 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                 ),
               ),
 
-            // Quality / Route Switcher Modal (`Q`)
+            // Quality / Route Switcher Modal (`Q` / fullscreen quality pill)
             if (_showQualityOverlay)
               Positioned.fill(
                 child: QualitySwitcherOverlay(
                   controller: app,
+                  onSelected: (idx) {
+                    final sources = ch?.sources ?? const [];
+                    if (idx >= 0 && idx < sources.length) {
+                      _showToast(
+                        '已切换画质：${sources[idx].displayTag}',
+                        icon: Icons.high_quality_rounded,
+                      );
+                    }
+                  },
                   onClose: () {
                     setState(() => _showQualityOverlay = false);
                     _focusNode.requestFocus();
+                    if (_isFullscreen) _showFullscreenHudTemporarily();
                   },
                 ),
               ),
@@ -617,7 +754,7 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
               backgroundColor:
                   _sidebarOpen ? c.primaryContainer : Colors.transparent,
             ),
-            onPressed: () => setState(() => _sidebarOpen = !_sidebarOpen),
+            onPressed: _toggleSidebar,
           ),
           IconButton(
             tooltip: '订阅与网关',
@@ -655,19 +792,20 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
             _adjustVolume(delta);
           }
         },
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            _focusNode.requestFocus();
-            if (_isFullscreen) _showFullscreenHudTemporarily();
-          },
-          onDoubleTap: _toggleFullscreen,
-          child: ColoredBox(
-            color: Colors.black,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                widget.videoView,
+        child: ColoredBox(
+          color: Colors.black,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  _focusNode.requestFocus();
+                  if (_isFullscreen) _showFullscreenHudTemporarily();
+                },
+                onDoubleTap: _toggleFullscreen,
+                child: widget.videoView,
+              ),
 
                 // Error banner (non-blocking)
                 if (errorMsg.isNotEmpty && !playback.isDemoPlayback)
@@ -842,15 +980,14 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                     bottom: 20,
                     left: 0,
                     right: 0,
-                    child: Center(
-                      child: Container(
+                  child: Center(
+                    child: Material(
+                      color: AppTheme.darkColors.overlay,
+                      borderRadius: BorderRadius.circular(999),
+                      child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.darkColors.overlay,
-                          borderRadius: BorderRadius.circular(999),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -874,10 +1011,27 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                             if (qualityLabel.isNotEmpty)
                               InkWell(
                                 borderRadius: BorderRadius.circular(999),
-                                onTap: _cycleQuality,
-                                child: QualityBadge(
-                                  label: qualityLabel,
-                                  onDarkVideo: true,
+                                onTap: _openQualityPicker,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 4,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      QualityBadge(
+                                        label: qualityLabel,
+                                        onDarkVideo: true,
+                                      ),
+                                      if ((ch?.sources.length ?? 0) > 1)
+                                        const Icon(
+                                          Icons.arrow_drop_down_rounded,
+                                          size: 16,
+                                          color: Colors.white70,
+                                        ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             IconButton(
@@ -886,6 +1040,13 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                               iconSize: 20,
                               onPressed: () =>
                                   widget.app.playRelativeChannel(1),
+                            ),
+                            IconButton(
+                              tooltip: '频道列表 (L)',
+                              icon: const Icon(Icons.list_rounded),
+                              color: Colors.white,
+                              iconSize: 20,
+                              onPressed: _toggleFullscreenDrawer,
                             ),
                             IconButton(
                               icon: const Icon(Icons.fullscreen_exit_rounded),
@@ -898,13 +1059,153 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                       ),
                     ),
                   ),
+                ),
+
+                // Right-side translucent channel drawer in fullscreen mode
+                if (_isFullscreen && _fullscreenDrawerOpen)
+                  Positioned(
+                    top: 16,
+                    bottom: 84,
+                    right: 16,
+                    width: 280,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: AppTheme.darkColors.overlay,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.12),
+                        ),
+                      ),
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text(
+                                  '频道列表',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  color: Colors.white70,
+                                  size: 18,
+                                ),
+                                onPressed: () {
+                                  setState(
+                                    () => _fullscreenDrawerOpen = false,
+                                  );
+                                  _showFullscreenHudTemporarily();
+                                },
+                              ),
+                            ],
+                          ),
+                          Expanded(
+                            child: ListView.builder(
+                              controller: _fullscreenChannelScrollCtrl,
+                              itemExtent: _fullscreenChannelItemExtent,
+                              itemCount: widget.app.filteredChannels.length,
+                              itemBuilder: (context, idx) {
+                                final item = widget.app.filteredChannels[idx];
+                                final isActive = item.id == ch?.id;
+                                final epg =
+                                    widget.app.currentProgramFor(item);
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Material(
+                                    color: isActive
+                                        ? Colors.white
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(10),
+                                      onTap: () => _selectChannel(item),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            SizedBox(
+                                              width: 26,
+                                              child: Text(
+                                                item.channelNumber
+                                                    .toString()
+                                                    .padLeft(2, '0'),
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontFamily: 'monospace',
+                                                  fontWeight: FontWeight.w600,
+                                                  color: isActive
+                                                      ? Colors.black54
+                                                      : Colors.white60,
+                                                ),
+                                              ),
+                                            ),
+                                            Expanded(
+                                              child: Column(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    item.name,
+                                                    style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      fontWeight: isActive
+                                                          ? FontWeight.w700
+                                                          : FontWeight.w500,
+                                                      color: isActive
+                                                          ? Colors.black
+                                                          : Colors.white,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                  if (epg != null &&
+                                                      epg.title.isNotEmpty)
+                                                    Text(
+                                                      epg.title,
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        color: isActive
+                                                            ? Colors.black54
+                                                            : Colors.white60,
+                                                      ),
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow
+                                                          .ellipsis,
+                                                    ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
         ),
-      ),
-    );
-  }
+      );
+    }
 
   Widget _buildDockedControlBar(
     BuildContext context,
@@ -1172,6 +1473,7 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                     ),
                   )
                 : ListView.builder(
+                    controller: _sidebarChannelScrollCtrl,
                     padding: const EdgeInsets.all(8),
                     itemCount: channels.length,
                     itemBuilder: (context, idx) {
@@ -1185,6 +1487,7 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                           : '';
 
                       return Container(
+                        key: isActive ? _activeSidebarItemKey : null,
                         margin: const EdgeInsets.only(bottom: 4),
                         decoration: BoxDecoration(
                           color: isActive

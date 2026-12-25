@@ -4,7 +4,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lan_iptv_player/app.dart';
 import 'package:lan_iptv_player/core/models/app_settings.dart';
+import 'package:lan_iptv_player/core/models/channel.dart';
 import 'package:lan_iptv_player/core/models/playback_state.dart';
+import 'package:lan_iptv_player/core/models/relay_config.dart';
+import 'package:lan_iptv_player/core/models/subscription.dart';
 import 'package:lan_iptv_player/core/player/iptv_playback_controller.dart';
 import 'package:lan_iptv_player/core/player/player_engine.dart';
 import 'package:lan_iptv_player/data/db/app_database.dart';
@@ -406,5 +409,315 @@ void main() {
     await tester.tap(find.textContaining('BRTV 北京卫视 4K'));
     await tester.pumpAndSettle();
     expect(appController.playback.currentChannel?.name, 'BRTV 北京卫视 4K');
+  });
+
+  testWidgets(
+      'phone landscape fullscreen quality button lists all resolutions directly',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    final multiCh = appController.allChannels.firstWhere(
+      (c) => c.sources.length >= 2,
+    );
+    await appController.playChannel(multiCh);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(multiCh.name).first);
+    await tester.pumpAndSettle();
+
+    // Enter landscape fullscreen
+    await tester.tap(find.byIcon(Icons.fullscreen_rounded));
+    await tester.pump();
+    tester.view.physicalSize = const Size(840, 420);
+    await tester.pumpAndSettle();
+
+    // Tap resolution button -> opens direct QualitySwitcherOverlay
+    final firstTag = multiCh.sources.first.displayTag;
+    final targetSrc = multiCh.sources.last;
+    await tester.tap(find.text('$firstTag ▾'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('切换画质与线路'), findsOneWidget);
+    final targetLabel = targetSrc.label.isNotEmpty
+        ? targetSrc.label
+        : '线路 ${multiCh.sources.length}';
+    await tester.tap(find.text(targetLabel).last);
+    await tester.pumpAndSettle();
+
+    expect(
+      appController.playback.activeSourceIndex,
+      multiCh.sources.length - 1,
+    );
+    expect(find.text('切换画质与线路'), findsNothing);
+    // Still in landscape fullscreen
+    expect(find.text('选台'), findsOneWidget);
+  });
+
+  testWidgets(
+      'desktop fullscreen floating quality pill opens picker without exiting fullscreen',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    final multiCh = appController.allChannels.firstWhere(
+      (c) => c.sources.length >= 2,
+    );
+    await appController.playChannel(multiCh);
+    await tester.pumpAndSettle();
+
+    // Enter fullscreen
+    await tester.tap(find.byIcon(Icons.fullscreen_rounded));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.fullscreen_exit_rounded), findsOneWidget);
+
+    // Click quality badge inside floating pill bar (the last match; first is inside demo video placeholder)
+    await tester.tap(find.text(multiCh.sources.first.displayTag).last);
+    await tester.pumpAndSettle();
+    expect(find.text('切换画质与线路'), findsOneWidget);
+
+    // Select last source directly
+    final targetSrc = multiCh.sources.last;
+    await tester.tap(find.text(targetSrc.label).last);
+    await tester.pumpAndSettle();
+
+    expect(
+      appController.playback.activeSourceIndex,
+      multiCh.sources.length - 1,
+    );
+    expect(find.text('切换画质与线路'), findsNothing);
+    // Double-tap did not exit fullscreen
+    expect(find.byIcon(Icons.fullscreen_exit_rounded), findsOneWidget);
+  });
+
+  testWidgets(
+      'phone landscape quick drawer scrolls to active channel and recovers filter group',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    final subId = await appController.subscriptionRepo.save(
+      const Subscription(
+        name: 'Test Sub',
+        url: 'http://192.168.1.1:5000/playlist.m3u',
+        isActive: true,
+        isDemo: true,
+      ),
+    );
+    final manyChannels = [
+      for (var i = 1; i <= 40; i++)
+        Channel(
+          subscriptionId: subId,
+          channelNumber: i,
+          name: '频道-$i',
+          groupTitle: i <= 20 ? '央视' : '卫视',
+          sources: [
+            ChannelSource(
+              url: 'http://192.168.1.1:5000/live/$i.ts',
+              qualityTag: '1080P',
+            ),
+          ],
+          sortOrder: i - 1,
+        ),
+    ];
+    await appController.db.replaceChannels(
+      subscriptionId: subId,
+      channels: manyChannels,
+    );
+    await appController.reloadSubscriptions();
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final ch35 = appController.allChannels.firstWhere((c) => c.name == '频道-35');
+    await appController.playChannel(ch35);
+    // Select a different group so active channel is hidden by current filter
+    appController.selectGroup('央视');
+    await tester.pumpAndSettle();
+
+    // Open player from mini player bar and enter landscape fullscreen
+    await tester.tap(find.textContaining('继续观看 · 频道-35'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.fullscreen_rounded));
+    await tester.pump();
+    tester.view.physicalSize = const Size(840, 420);
+    await tester.pumpAndSettle();
+
+    // Open quick channel drawer -> recovers group and scrolls to 频道-35
+    await tester.tap(find.text('选台'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('频道-35'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'TV leanback drawer automatically scrolls to active channel in a long list',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController(tvModeOverride: true);
+    addTearDown(() async {
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    final subId = await appController.subscriptionRepo.save(
+      const Subscription(
+        name: 'TV Sub',
+        url: 'http://192.168.1.1:5000/playlist.m3u',
+        isActive: true,
+        isDemo: true,
+      ),
+    );
+    final manyChannels = [
+      for (var i = 1; i <= 40; i++)
+        Channel(
+          subscriptionId: subId,
+          channelNumber: i,
+          name: 'TV频道-$i',
+          groupTitle: '全部直播',
+          sources: [
+            ChannelSource(
+              url: 'http://192.168.1.1:5000/live/$i.ts',
+              qualityTag: '1080P',
+            ),
+          ],
+          sortOrder: i - 1,
+        ),
+    ];
+    await appController.db.replaceChannels(
+      subscriptionId: subId,
+      channels: manyChannels,
+    );
+    await appController.reloadSubscriptions();
+
+    final ch35 =
+        appController.allChannels.firstWhere((c) => c.name == 'TV频道-35');
+    await appController.playChannel(ch35);
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Open dual-pane drawer via 'L'
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+    await tester.pumpAndSettle();
+
+    expect(find.text('35 TV频道-35'), findsOneWidget);
+  });
+
+  test('saving or activating a subscription does not auto-play', () async {
+    final appController = await _createAppController();
+    addTearDown(() async {
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    final sub = const Subscription(
+      name: 'Imported IPTV',
+      url: 'http://192.168.2.1:5000/playlist.m3u',
+      regionId: 'beijing_unicom',
+      relayConfig: RelayConfig(
+        relayType: RelayType.iptvManager,
+        baseUrl: 'http://192.168.2.1:5000',
+      ),
+      isActive: true,
+      isDemo: true,
+    );
+    await appController.saveAndSyncSubscription(
+      sub,
+      activate: true,
+      syncNow: false,
+    );
+    final subId = appController.activeSubscription!.id!;
+    await appController.db.replaceChannels(
+      subscriptionId: subId,
+      channels: [
+        Channel(
+          subscriptionId: subId,
+          channelNumber: 1,
+          name: 'CCTV-1',
+          sources: const [
+            ChannelSource(
+              url: 'http://192.168.2.1:5000/live/1.ts',
+              qualityTag: '1080P',
+            ),
+          ],
+        ),
+      ],
+    );
+    await appController.reloadSubscriptions();
+    expect(appController.playback.currentChannel, isNull);
+
+    await appController.activateSubscription(subId);
+    expect(appController.playback.currentChannel, isNull);
   });
 }

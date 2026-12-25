@@ -37,12 +37,19 @@ class TvLeanbackShell extends StatefulWidget {
 
 class _TvLeanbackShellState extends State<TvLeanbackShell> {
   final FocusNode _focusNode = FocusNode();
+  final ScrollController _tvGroupScrollCtrl = ScrollController();
+  final ScrollController _tvChannelScrollCtrl = ScrollController();
+  final FocusNode _activeTvChannelFocusNode = FocusNode();
+
+  static const double _tvGroupItemExtent = 48.0;
+  static const double _tvChannelItemExtent = 68.0;
 
   bool _drawerOpen = false;
   bool _showQualityOverlay = false;
   bool _bannerVisible = true;
   String _toastMessage = '';
   String _zapDigits = '';
+  String _lastShownStatusNotice = '';
   DateTime _now = DateTime.now();
 
   Timer? _bannerTimer;
@@ -53,6 +60,8 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
   @override
   void initState() {
     super.initState();
+    widget.app.playback.addListener(_onPlaybackNoticeCheck);
+    _lastShownStatusNotice = widget.app.playback.statusNotice;
     _showBannerTemporarily();
     _clockTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted) setState(() => _now = DateTime.now());
@@ -60,13 +69,83 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
   }
 
   @override
+  void didUpdateWidget(covariant TvLeanbackShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app.playback != widget.app.playback) {
+      oldWidget.app.playback.removeListener(_onPlaybackNoticeCheck);
+      widget.app.playback.addListener(_onPlaybackNoticeCheck);
+      _lastShownStatusNotice = widget.app.playback.statusNotice;
+    }
+  }
+
+  void _onPlaybackNoticeCheck() {
+    final notice = widget.app.playback.statusNotice;
+    if (notice == _lastShownStatusNotice) return;
+    _lastShownStatusNotice = notice;
+    if (!mounted || notice.isEmpty || widget.app.playback.isDemoPlayback) {
+      return;
+    }
+    _showToast(notice);
+  }
+
+  @override
   void dispose() {
+    widget.app.playback.removeListener(_onPlaybackNoticeCheck);
     _bannerTimer?.cancel();
     _toastTimer?.cancel();
     _zapTimer?.cancel();
     _clockTimer?.cancel();
+    _tvGroupScrollCtrl.dispose();
+    _tvChannelScrollCtrl.dispose();
+    _activeTvChannelFocusNode.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  void _openDrawer() {
+    final ch = widget.app.playback.currentChannel;
+    if (ch != null) {
+      widget.app.ensureChannelVisibleInFilter(ch);
+    }
+    setState(() {
+      _showQualityOverlay = false;
+      _drawerOpen = true;
+    });
+    _scrollDrawerToActive();
+  }
+
+  void _scrollDrawerToActive() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_drawerOpen) return;
+      final app = widget.app;
+      if (_tvGroupScrollCtrl.hasClients) {
+        final gIdx = app.groups.indexOf(app.selectedGroup);
+        if (gIdx >= 0) {
+          final pos = _tvGroupScrollCtrl.position;
+          final target = (gIdx * _tvGroupItemExtent - pos.viewportDimension * 0.35)
+              .clamp(0.0, pos.maxScrollExtent);
+          _tvGroupScrollCtrl.jumpTo(target);
+        }
+      }
+      if (_tvChannelScrollCtrl.hasClients) {
+        final ch = app.playback.currentChannel;
+        final activeIdx = ch == null
+            ? -1
+            : app.filteredChannels.indexWhere((item) => item.id == ch.id);
+        if (activeIdx >= 0) {
+          final pos = _tvChannelScrollCtrl.position;
+          final target =
+              (activeIdx * _tvChannelItemExtent - pos.viewportDimension * 0.35)
+                  .clamp(0.0, pos.maxScrollExtent);
+          _tvChannelScrollCtrl.jumpTo(target);
+        }
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _drawerOpen && _activeTvChannelFocusNode.canRequestFocus) {
+          _activeTvChannelFocusNode.requestFocus();
+        }
+      });
+    });
   }
 
   void _showBannerTemporarily() {
@@ -138,7 +217,11 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
     }
 
     if (key == LogicalKeyboardKey.keyL) {
-      setState(() => _drawerOpen = !_drawerOpen);
+      if (_drawerOpen) {
+        setState(() => _drawerOpen = false);
+      } else {
+        _openDrawer();
+      }
       return KeyEventResult.handled;
     }
 
@@ -184,17 +267,21 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.arrowLeft) {
-        _cycleQuality(-1);
+        if (event is KeyDownEvent) {
+          _cycleQuality(-1);
+        }
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.arrowRight) {
-        _cycleQuality(1);
+        if (event is KeyDownEvent) {
+          _cycleQuality(1);
+        }
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.select ||
           key == LogicalKeyboardKey.enter ||
           key == LogicalKeyboardKey.numpadEnter) {
-        setState(() => _drawerOpen = true);
+        _openDrawer();
         return KeyEventResult.handled;
       }
     }
@@ -323,6 +410,18 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                   ),
                 ),
 
+              if (ch == null && !_drawerOpen && !_showQualityOverlay)
+                const Center(
+                  child: Text(
+                    '按 OK 键打开频道列表选择频道',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white70,
+                    ),
+                  ),
+                ),
+
               // Minimal bottom-left channel banner (my-tv-0)
               if (_bannerVisible && !_drawerOpen && ch != null)
                 Positioned(
@@ -442,6 +541,9 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
 
   Widget _buildDualPaneDrawer(BuildContext context, Channel? activeChannel) {
     final app = widget.app;
+    final activeIdx = activeChannel == null
+        ? -1
+        : app.filteredChannels.indexWhere((c) => c.id == activeChannel.id);
     return Positioned(
       top: 24,
       bottom: 24,
@@ -476,6 +578,44 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                     ),
                   ),
                   const Spacer(),
+                  if ((activeChannel?.sources.length ?? 0) > 1) ...[
+                    FocusableCard(
+                      tvInvertedFocus: false,
+                      borderRadius: 10,
+                      backgroundColor: Colors.white.withValues(alpha: 0.10),
+                      borderColor: Colors.white.withValues(alpha: 0.16),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 5,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _drawerOpen = false;
+                          _showQualityOverlay = true;
+                        });
+                      },
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.high_quality_rounded,
+                            size: 14,
+                            color: Colors.white,
+                          ),
+                          SizedBox(width: 5),
+                          Text(
+                            '画质',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   FocusableCard(
                     tvInvertedFocus: false,
                     borderRadius: 10,
@@ -523,6 +663,8 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                       ),
                     ),
                     child: ListView.builder(
+                      controller: _tvGroupScrollCtrl,
+                      itemExtent: _tvGroupItemExtent,
                       padding: const EdgeInsets.all(10),
                       itemCount: app.groups.length,
                       itemBuilder: (context, idx) {
@@ -560,6 +702,8 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                   // Right channel list
                   Expanded(
                     child: ListView.builder(
+                      controller: _tvChannelScrollCtrl,
+                      itemExtent: _tvChannelItemExtent,
                       padding: const EdgeInsets.all(10),
                       itemCount: app.filteredChannels.length,
                       itemBuilder: (context, idx) {
@@ -573,6 +717,9 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 4),
                           child: FocusableCard(
+                            focusNode: idx == activeIdx
+                                ? _activeTvChannelFocusNode
+                                : null,
                             autofocus: isActive,
                             isSelected: isActive,
                             tvInvertedFocus: true,

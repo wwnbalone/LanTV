@@ -18,14 +18,22 @@ class IptvPlaybackController extends ChangeNotifier {
   IptvPlaybackController({
     required this.engine,
     this.enableWakelock = true,
+    this.failoverCooldown = const Duration(milliseconds: 1200),
   }) {
     _sub = engine.stateStream.listen((state) {
       final prevError = _engineState.errorMessage;
       _engineState = state;
+      if (state.isPlaying &&
+          !state.isBuffering &&
+          state.diagnostics.width > 0 &&
+          state.diagnostics.height > 0 &&
+          state.errorMessage.isEmpty) {
+        _failoverCooldownTimer?.cancel();
+      }
       final isNewError =
           state.errorMessage.isNotEmpty && state.errorMessage != prevError;
-      if (isNewError && _shouldAutoFailover()) {
-        unawaited(_performAutoFailover());
+      if (isNewError && _shouldAutoFailover(state)) {
+        _scheduleAutoFailover();
       }
       notifyListeners();
     });
@@ -33,6 +41,7 @@ class IptvPlaybackController extends ChangeNotifier {
 
   final PlayerEngine engine;
   final bool enableWakelock;
+  final Duration failoverCooldown;
   StreamSubscription<EngineState>? _sub;
 
   EngineState _engineState = const EngineState();
@@ -51,6 +60,10 @@ class IptvPlaybackController extends ChangeNotifier {
   bool _disposed = false;
   Set<int> _triedSourceIndices = {};
   bool _isFailovering = false;
+  int _playGeneration = 0;
+  bool _isOpeningStream = false;
+  Timer? _failoverCooldownTimer;
+  DateTime? _lastFailoverAt;
 
   EngineState get engineState => _engineState;
   Subscription? get subscription => _subscription;
@@ -118,15 +131,109 @@ class IptvPlaybackController extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool _shouldAutoFailover() {
-    if (_isFailovering || _isDemoPlayback || _disposed) return false;
+  /// Returns true when [rawMessage] represents a fatal error worthy of
+  /// switching away from the currently selected quality/source line.
+  static bool isFatalFailoverError(String rawMessage, EngineState state) {
+    final lower = rawMessage.trim().toLowerCase();
+    if (lower.isEmpty) return false;
+
+    const nonFatalDecoderTokens = [
+      'error while decoding',
+      'invalid data found',
+      'non-existing pps',
+      'hwdec',
+      'hardware decoding',
+      'concealing',
+      'missing picture',
+      'could not open codec',
+      'error submitting packet',
+      'decode_slice_header',
+      'co located pocs',
+      'no frame',
+    ];
+    for (final token in nonFatalDecoderTokens) {
+      if (lower.contains(token)) return false;
+    }
+
+    final hasDecodedPlayback = state.isPlaying &&
+        !state.isBuffering &&
+        state.diagnostics.width > 0 &&
+        state.diagnostics.height > 0;
+    if (hasDecodedPlayback) {
+      const fatalNetworkTokens = [
+        '500',
+        '502',
+        '503',
+        '504',
+        '400',
+        '401',
+        '403',
+        '404',
+        '410',
+        'timeout',
+        'timed out',
+        'refused',
+        'failed to open',
+        'unable to open',
+        'connection reset',
+        'connection closed',
+        'broken pipe',
+        'unreachable',
+        'no route',
+        'could not resolve',
+        'end of file',
+        'eof',
+        'tcp:',
+        'http',
+        'server returned',
+      ];
+      for (final token in fatalNetworkTokens) {
+        if (lower.contains(token)) return true;
+      }
+      return false;
+    }
+
+    return true;
+  }
+
+  bool _shouldAutoFailover(EngineState state) {
+    if (_isFailovering || _isOpeningStream || _isDemoPlayback || _disposed) {
+      return false;
+    }
     if (!_settings.autoFailover || _mode != PlaybackMode.live) return false;
+    if (!isFatalFailoverError(state.errorMessage, state)) return false;
     final ch = _currentChannel;
     if (ch == null || ch.sources.length <= 1) return false;
     return _triedSourceIndices.length < ch.sources.length;
   }
 
-  Future<void> _performAutoFailover() async {
+  void _scheduleAutoFailover() {
+    final gen = _playGeneration;
+    final last = _lastFailoverAt;
+    if (last == null || failoverCooldown <= Duration.zero) {
+      _failoverCooldownTimer?.cancel();
+      unawaited(_performAutoFailover(generation: gen));
+      return;
+    }
+    final elapsed = DateTime.now().difference(last);
+    if (elapsed >= failoverCooldown) {
+      _failoverCooldownTimer?.cancel();
+      unawaited(_performAutoFailover(generation: gen));
+      return;
+    }
+    final remaining = failoverCooldown - elapsed;
+    _failoverCooldownTimer?.cancel();
+    _failoverCooldownTimer = Timer(remaining, () {
+      if (!_disposed &&
+          gen == _playGeneration &&
+          _shouldAutoFailover(_engineState)) {
+        unawaited(_performAutoFailover(generation: gen));
+      }
+    });
+  }
+
+  Future<void> _performAutoFailover({required int generation}) async {
+    if (generation != _playGeneration || _disposed) return;
     final sub = _subscription;
     final ch = _currentChannel;
     if (sub == null || ch == null || ch.sources.length <= 1) return;
@@ -145,6 +252,8 @@ class IptvPlaybackController extends ChangeNotifier {
 
     final prevTag = ch.sources[prevIdx].displayTag;
     final nextTag = ch.sources[nextIdx].displayTag;
+    final expectedNextGen = _playGeneration + 1;
+    _lastFailoverAt = DateTime.now();
     _isFailovering = true;
     try {
       await playLive(
@@ -153,8 +262,13 @@ class IptvPlaybackController extends ChangeNotifier {
         sourceIndex: nextIdx,
         preserveTried: true,
       );
-      _statusNotice = '$prevTag 暂不可用，已自动切换至 $nextTag';
-      notifyListeners();
+      if (!_disposed &&
+          _playGeneration == expectedNextGen &&
+          _currentChannel?.id == ch.id &&
+          _activeSourceIndex == nextIdx) {
+        _statusNotice = '$prevTag 暂不可用，已自动切换至 $nextTag';
+        notifyListeners();
+      }
     } finally {
       _isFailovering = false;
     }
@@ -187,6 +301,8 @@ class IptvPlaybackController extends ChangeNotifier {
     int? sourceIndex,
     bool preserveTried = false,
   }) async {
+    final gen = ++_playGeneration;
+    _failoverCooldownTimer?.cancel();
     _subscription = subscription;
     _currentChannel = channel;
     _mode = PlaybackMode.live;
@@ -197,6 +313,7 @@ class IptvPlaybackController extends ChangeNotifier {
     if (channel.sources.isEmpty) {
       _activeResolvedUrl = '';
       _triedSourceIndices = {};
+      _isOpeningStream = false;
       _statusNotice = '该频道没有可用播放线路';
       notifyListeners();
       return;
@@ -208,6 +325,7 @@ class IptvPlaybackController extends ChangeNotifier {
       _triedSourceIndices.add(_activeSourceIndex);
     } else {
       _triedSourceIndices = {_activeSourceIndex};
+      _lastFailoverAt = null;
     }
     final src = channel.sources[_activeSourceIndex];
     final adapter = RegionRegistry.byId(subscription.regionId);
@@ -227,13 +345,20 @@ class IptvPlaybackController extends ChangeNotifier {
     notifyListeners();
 
     await _enableScreenWake(true);
-    if (!subscription.isDemo) {
-      await engine.openStream(
-        url: resolvedUrl,
-        headers: headers,
-        mode: PlaybackMode.live,
-        settings: _settings,
-      );
+    if (!subscription.isDemo && gen == _playGeneration && !_disposed) {
+      _isOpeningStream = true;
+      try {
+        await engine.openStream(
+          url: resolvedUrl,
+          headers: headers,
+          mode: PlaybackMode.live,
+          settings: _settings,
+        );
+      } finally {
+        if (gen == _playGeneration) {
+          _isOpeningStream = false;
+        }
+      }
     }
   }
 
@@ -272,6 +397,8 @@ class IptvPlaybackController extends ChangeNotifier {
     required EpgProgram program,
     DateTime? startOverrideUtc,
   }) async {
+    final gen = ++_playGeneration;
+    _failoverCooldownTimer?.cancel();
     _subscription = subscription;
     _currentChannel = channel;
     _mode = PlaybackMode.catchup;
@@ -284,6 +411,7 @@ class IptvPlaybackController extends ChangeNotifier {
 
     if (channel.sources.isEmpty) {
       _activeResolvedUrl = '';
+      _isOpeningStream = false;
       _statusNotice = '该频道没有可用回看源';
       notifyListeners();
       return;
@@ -311,13 +439,20 @@ class IptvPlaybackController extends ChangeNotifier {
     notifyListeners();
 
     await _enableScreenWake(true);
-    if (!subscription.isDemo) {
-      await engine.openStream(
-        url: resolvedUrl,
-        headers: headers,
-        mode: PlaybackMode.catchup,
-        settings: _settings,
-      );
+    if (!subscription.isDemo && gen == _playGeneration && !_disposed) {
+      _isOpeningStream = true;
+      try {
+        await engine.openStream(
+          url: resolvedUrl,
+          headers: headers,
+          mode: PlaybackMode.catchup,
+          settings: _settings,
+        );
+      } finally {
+        if (gen == _playGeneration) {
+          _isOpeningStream = false;
+        }
+      }
     }
   }
 
@@ -375,6 +510,27 @@ class IptvPlaybackController extends ChangeNotifier {
     await engine.stop();
   }
 
+  /// Stops playback and resets the active channel/subscription selection.
+  Future<void> clearCurrentChannel() async {
+    _playGeneration++;
+    _failoverCooldownTimer?.cancel();
+    _isOpeningStream = false;
+    _isFailovering = false;
+    _lastFailoverAt = null;
+    _currentChannel = null;
+    _subscription = null;
+    _activeSourceIndex = 0;
+    _mode = PlaybackMode.live;
+    _catchupProgram = null;
+    _catchupWindowStartUtc = null;
+    _activeResolvedUrl = '';
+    _triedSourceIndices = {};
+    _statusNotice = '';
+    _isDemoPlayback = false;
+    await stop();
+    notifyListeners();
+  }
+
   Widget buildVideoView() =>
       engine.buildVideoView(aspectRatioMode: _aspectRatioMode);
 
@@ -388,6 +544,7 @@ class IptvPlaybackController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _failoverCooldownTimer?.cancel();
     _sub?.cancel();
     if (enableWakelock) {
       WakelockPlus.disable().catchError((_) {});

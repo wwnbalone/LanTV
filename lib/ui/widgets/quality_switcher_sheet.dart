@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../state/app_controller.dart';
@@ -12,10 +14,12 @@ class QualitySwitcherOverlay extends StatelessWidget {
     super.key,
     required this.controller,
     required this.onClose,
+    this.onSelected,
   });
 
   final AppController controller;
   final VoidCallback onClose;
+  final ValueChanged<int>? onSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -26,18 +30,24 @@ class QualitySwitcherOverlay extends StatelessWidget {
 
     final activeIdx = playback.activeSourceIndex;
 
+    final maxHeight = math.min(520.0, MediaQuery.sizeOf(context).height * 0.84);
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onClose,
       child: ColoredBox(
         color: Colors.black.withValues(alpha: 0.48),
-        child: Center(
-          child: GestureDetector(
-            onTap: () {},
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 440, maxHeight: 520),
-              margin: const EdgeInsets.all(20),
-              padding: const EdgeInsets.all(20),
+        child: SafeArea(
+          child: Center(
+            child: GestureDetector(
+              onTap: () {},
+              child: Container(
+                constraints: BoxConstraints(
+                  maxWidth: 440,
+                  maxHeight: maxHeight,
+                ),
+                margin: const EdgeInsets.all(20),
+                padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
                 color: c.surfaceLow,
                 borderRadius: BorderRadius.circular(20),
@@ -123,6 +133,7 @@ class QualitySwitcherOverlay extends StatelessWidget {
                           ),
                           onPressed: () {
                             controller.switchSourceLine(idx);
+                            onSelected?.call(idx);
                             onClose();
                           },
                           child: Row(
@@ -183,6 +194,7 @@ class QualitySwitcherOverlay extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ),
+  );
   }
 }
