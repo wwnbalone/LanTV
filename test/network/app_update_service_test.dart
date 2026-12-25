@@ -34,7 +34,7 @@ void main() {
 
       final empty = AppVersionInfo.fromMap({});
       expect(empty.version, AppVersionInfo.fallback.version);
-      expect(empty.displayVersion, 'v1.2.1');
+      expect(empty.displayVersion, AppVersionInfo.fallback.displayVersion);
     });
   });
 
