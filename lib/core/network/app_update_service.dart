@@ -79,9 +79,13 @@ class AppUpdateService {
     http.Client? httpClient,
     String? apiUrl,
     String? redirectUrl,
+    bool? isWindowsOverride,
+    bool? isAndroidOverride,
   })  : _httpClient = httpClient ?? http.Client(),
         _apiUrl = apiUrl ?? latestReleaseApiUrl,
-        _redirectUrl = redirectUrl ?? latestReleaseRedirectUrl;
+        _redirectUrl = redirectUrl ?? latestReleaseRedirectUrl,
+        _defaultIsWindows = isWindowsOverride,
+        _defaultIsAndroid = isAndroidOverride;
 
   static const String repoOwner = 'wwnbalone';
   static const String repoName = 'LanTV';
@@ -95,6 +99,8 @@ class AppUpdateService {
   final http.Client _httpClient;
   final String _apiUrl;
   final String _redirectUrl;
+  final bool? _defaultIsWindows;
+  final bool? _defaultIsAndroid;
 
   /// Normalizes a version string by trimming, stripping leading `v`/`V`,
   /// and removing any `+build` metadata suffix.
@@ -267,8 +273,12 @@ class AppUpdateService {
                   ),
         ];
 
-        final isWindows = isWindowsOverride ?? (!kIsWeb && Platform.isWindows);
-        final isAndroid = isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
+        final isWindows = isWindowsOverride ??
+            _defaultIsWindows ??
+            (!kIsWeb && Platform.isWindows);
+        final isAndroid = isAndroidOverride ??
+            _defaultIsAndroid ??
+            (!kIsWeb && Platform.isAndroid);
         final recommended = selectRecommendedAsset(
           assets,
           isWindows: isWindows,

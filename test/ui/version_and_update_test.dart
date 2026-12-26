@@ -125,6 +125,8 @@ void main() {
     addTearDown(() => tester.view.resetPhysicalSize());
 
     final updateService = AppUpdateService(
+      isWindowsOverride: true,
+      isAndroidOverride: false,
       httpClient: MockClient((_) async {
         return http.Response(
           jsonEncode({
