@@ -15,6 +15,7 @@ import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import android.util.Rational
 import androidx.annotation.RequiresApi
@@ -43,6 +44,45 @@ class MainActivity : FlutterActivity() {
     private var pipAspectH: Int = 9
     private var requestedNotificationPermissionThisSession: Boolean = false
     private var pipReceiverRegistered: Boolean = false
+    private var pendingOpenPlayerRequest: Boolean = false
+    private var flutterReadyForOpenPlayer: Boolean = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        handleOpenPlayerIntent(intent, fromNewIntent = false)
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenPlayerIntent(intent, fromNewIntent = true)
+    }
+
+    private fun isOpenPlayerIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return false
+        }
+        return intent.action == MediaPlaybackService.ACTION_OPEN_PLAYER ||
+            intent.getBooleanExtra(MediaPlaybackService.EXTRA_OPEN_PLAYER, false)
+    }
+
+    private fun clearOpenPlayerIntent(intent: Intent) {
+        intent.removeExtra(MediaPlaybackService.EXTRA_OPEN_PLAYER)
+        if (intent.action == MediaPlaybackService.ACTION_OPEN_PLAYER) {
+            intent.action = Intent.ACTION_MAIN
+        }
+    }
+
+    private fun handleOpenPlayerIntent(intent: Intent?, fromNewIntent: Boolean) {
+        if (!isOpenPlayerIntent(intent)) return
+        clearOpenPlayerIntent(intent!!)
+        if (fromNewIntent && flutterReadyForOpenPlayer && platformChannel != null) {
+            platformChannel?.invokeMethod("onOpenPlayerRequested", null)
+        } else {
+            pendingOpenPlayerRequest = true
+        }
+    }
 
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -54,6 +94,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        flutterReadyForOpenPlayer = false
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
         platformChannel = channel
 
@@ -124,12 +165,20 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "consumePendingOpenPlayerRequest" -> {
+                    flutterReadyForOpenPlayer = true
+                    val pending = pendingOpenPlayerRequest
+                    pendingOpenPlayerRequest = false
+                    result.success(pending)
+                }
+
                 else -> result.notImplemented()
             }
         }
     }
 
     override fun onDestroy() {
+        flutterReadyForOpenPlayer = false
         MediaPlaybackBridge.actionHandler = null
         if (pipReceiverRegistered) {
             try {

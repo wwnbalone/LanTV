@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="54"
+        android:translateY="54"
+        android:scaleX="0.0865"
+        android:scaleY="0.0865">
+        <group
+            android:translateX="-506"
+            android:translateY="-500">
+            <!-- LAN broadcast signal arcs -->
+            <path
+                android:pathData="M644.8,314.3 A78,78 0 0,1 715.7,385.2"
+                android:strokeColor="#FFFFFF"
+                android:strokeWidth="28"
+                android:strokeLineCap="round" />
+            <path
+                android:pathData="M649.7,258.5 A134,134 0 0,1 771.5,380.3"
+                android:strokeColor="#FFFFFF"
+                android:strokeWidth="28"
+                android:strokeLineCap="round" />
+
+            <!-- TV body with evenOdd negative-space cutouts for L-bracket, Play triangle, and live dot -->
+            <path
+                android:fillColor="#FFFFFF"
+                android:fillType="evenOdd"
+                android:pathData="M302,368 H598 A76,76 0 0,1 674,444 V628 A76,76 0 0,1 598,704 H302 A76,76 0 0,1 226,628 V444 A76,76 0 0,1 302,368 Z M297,452 A17,17 0 0,1 331,452 V598 A9,9 0 0,0 340,607 H478 A17,17 0 0,1 478,641 H340 A43,43 0 0,1 297,598 Z M412,436 C412,413 436,400 456,412 L560,471 C580,483 580,511 560,523 L456,582 C436,594 412,581 412,558 Z M576,442 A14,14 0 1,0 604,442 A14,14 0 1,0 576,442 Z" />
+
+            <!-- Minimalist stand pill -->
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M390,732 H510 A12,12 0 0,1 522,744 A12,12 0 0,1 510,756 H390 A12,12 0 0,1 378,744 A12,12 0 0,1 390,732 Z" />
+        </group>
+    </group>
+</vector>

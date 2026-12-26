@@ -170,7 +170,7 @@ void main() {
   });
 
   testWidgets(
-      'phone shell shows browse home with 3 M3 tabs, navigates to portrait player and back to mini player',
+      'phone shell merges live tab and portrait player with 2 M3 tabs, inline quality picker, collapsible search, and Me mini bar',
       (tester) async {
     tester.view.physicalSize = const Size(420, 840);
     tester.view.devicePixelRatio = 1.0;
@@ -199,21 +199,129 @@ void main() {
     });
     await tester.pumpAndSettle();
 
+    // Unified Live tab shows 2 bottom tabs and immediately displays video player
     expect(find.text('直播'), findsOneWidget);
-    expect(find.text('收藏'), findsWidgets);
     expect(find.text('我的'), findsOneWidget);
-    expect(find.textContaining('继续观看'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('收藏'),
+      ),
+      findsNothing,
+    );
+    expect(find.byKey(const Key('portrait_player_tap_area')), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
 
-    // Tap a channel to enter portrait player
-    await tester.tap(find.text('BRTV 北京卫视 4K').first);
+    // Switch channel in-place without navigating away from Live tab
+    final multiCh = appController.allChannels.firstWhere(
+      (c) => c.sources.length >= 2,
+    );
+    await tester.tap(find.text(multiCh.name).first);
     await tester.pumpAndSettle();
-    expect(appController.playback.currentChannel?.name, 'BRTV 北京卫视 4K');
-    expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
+    expect(appController.playback.currentChannel?.id, multiCh.id);
+    expect(find.byKey(const Key('portrait_player_tap_area')), findsOneWidget);
 
-    // Return to browse home
-    await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+    // Inline quality pill opens QualitySwitcherOverlay and switches source
+    await tester.tap(find.byKey(const Key('portrait_quality_pill')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('继续观看 · BRTV 北京卫视 4K'), findsOneWidget);
+    expect(find.text('切换画质与线路'), findsOneWidget);
+    final targetSrc = multiCh.sources.last;
+    final targetLabel = targetSrc.label.isNotEmpty
+        ? targetSrc.label
+        : '线路 ${multiCh.sources.length}';
+    await tester.tap(find.text(targetLabel).last);
+    await tester.pumpAndSettle();
+    expect(
+      appController.playback.activeSourceIndex,
+      multiCh.sources.length - 1,
+    );
+    expect(find.text('切换画质与线路'), findsNothing);
+
+    // Collapsible search expands, filters channels, and cancel restores groups
+    await tester.tap(find.byKey(const Key('live_search_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('live_search_field')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('live_search_field')),
+      'BRTV 北京卫视 4K',
+    );
+    await tester.pumpAndSettle();
+    expect(appController.searchQuery, 'BRTV 北京卫视 4K');
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('live_search_field')), findsNothing);
+    expect(appController.searchQuery, isEmpty);
+
+    // Switch to Me tab -> shows mini player bar with play/pause and returns to Live
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('me_mini_player_bar')), findsOneWidget);
+    expect(find.byKey(const Key('mini_player_play_pause')), findsOneWidget);
+    expect(find.textContaining(multiCh.name), findsWidgets);
+
+    await tester.tap(find.byKey(const Key('me_mini_player_bar')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('portrait_player_tap_area')), findsOneWidget);
+    expect(find.text('订阅与局域网网关'), findsNothing);
+  });
+
+  testWidgets(
+      'portrait live idle state shows compact banner when channels exist without active playback',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    final subId = await appController.subscriptionRepo.save(
+      const Subscription(
+        name: 'Idle Test Sub',
+        url: 'http://192.168.1.1:5000/playlist.m3u',
+        isActive: true,
+        isDemo: true,
+      ),
+    );
+    await appController.db.replaceChannels(
+      subscriptionId: subId,
+      channels: [
+        Channel(
+          subscriptionId: subId,
+          channelNumber: 1,
+          name: 'CCTV-1 综合',
+          groupTitle: '央视',
+          sources: const [
+            ChannelSource(
+              url: 'http://192.168.1.1:5000/live/1.ts',
+              qualityTag: '1080P',
+            ),
+          ],
+          sortOrder: 0,
+        ),
+      ],
+    );
+    await appController.reloadSubscriptions();
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('portrait_idle_banner')), findsOneWidget);
+    expect(find.text('选择一个频道开始观看'), findsOneWidget);
+    expect(find.byKey(const Key('portrait_player_tap_area')), findsNothing);
+
+    await tester.tap(find.text('CCTV-1 综合'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('portrait_idle_banner')), findsNothing);
+    expect(find.byKey(const Key('portrait_player_tap_area')), findsOneWidget);
   });
 
   testWidgets(
@@ -247,26 +355,33 @@ void main() {
     await tester.tap(find.text('BRTV 北京卫视 4K').first);
     await tester.pumpAndSettle();
 
-    // Controls start visible
-    expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
+    // Controls start visible (no back button on unified Live tab)
+    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
+    expect(
+      find.byKey(const Key('portrait_play_pause_button')),
+      findsOneWidget,
+    );
     expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
 
     // Controls auto-hide after 3.5s
     await tester.pump(const Duration(milliseconds: 3600));
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
+    expect(find.byKey(const Key('portrait_play_pause_button')), findsNothing);
     expect(find.byIcon(Icons.fullscreen_rounded), findsNothing);
 
     // Tap video area to show controls again
     await tester.tap(find.byKey(const Key('portrait_player_tap_area')));
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
+    expect(
+      find.byKey(const Key('portrait_play_pause_button')),
+      findsOneWidget,
+    );
     expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
 
     // Controls auto-hide again after delay
     await tester.pump(const Duration(milliseconds: 3600));
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
+    expect(find.byKey(const Key('portrait_play_pause_button')), findsNothing);
     expect(find.byIcon(Icons.fullscreen_rounded), findsNothing);
   });
 
@@ -446,10 +561,7 @@ void main() {
     await appController.playChannel(multiCh);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text(multiCh.name).first);
-    await tester.pumpAndSettle();
-
-    // Enter landscape fullscreen
+    // Enter landscape fullscreen directly from unified Live tab
     await tester.tap(find.byIcon(Icons.fullscreen_rounded));
     await tester.pump();
     tester.view.physicalSize = const Size(840, 420);
@@ -592,9 +704,7 @@ void main() {
     appController.selectGroup('央视');
     await tester.pumpAndSettle();
 
-    // Open player from mini player bar and enter landscape fullscreen
-    await tester.tap(find.textContaining('继续观看 · 频道-35'));
-    await tester.pumpAndSettle();
+    // Enter landscape fullscreen directly from unified Live tab
     await tester.tap(find.byIcon(Icons.fullscreen_rounded));
     await tester.pump();
     tester.view.physicalSize = const Size(840, 420);
@@ -829,5 +939,185 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('landscape_persistent_clock')), findsOneWidget);
     expect(find.text('选台'), findsOneWidget);
+  });
+
+  testWidgets(
+      'tapping notification on phone Me tab switches back to Live tab with video player',
+      (tester) async {
+    PlatformBridge.resetCache();
+    addTearDown(PlatformBridge.resetCache);
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      appController.dispose();
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    // Switch to Me tab so player is not visible
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    expect(find.text('订阅与局域网网关'), findsOneWidget);
+    expect(find.byKey(const Key('portrait_player_tap_area')), findsNothing);
+
+    PlatformBridge.requestOpenPlayer();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('portrait_player_tap_area')), findsOneWidget);
+    expect(find.text('订阅与局域网网关'), findsNothing);
+    expect(PlatformBridge.hasPendingOpenPlayer, isFalse);
+  });
+
+  testWidgets(
+      'tapping notification while on SettingsScreen pops route and enters portrait playback',
+      (tester) async {
+    PlatformBridge.resetCache();
+    addTearDown(PlatformBridge.resetCache);
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      appController.dispose();
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('系统设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('系统设置'), findsWidgets);
+    expect(find.byKey(const Key('portrait_player_tap_area')), findsNothing);
+
+    PlatformBridge.requestOpenPlayer();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('portrait_player_tap_area')), findsOneWidget);
+    expect(find.text('订阅与局域网网关'), findsNothing);
+    expect(PlatformBridge.hasPendingOpenPlayer, isFalse);
+  });
+
+  testWidgets(
+      'tapping notification while in landscape fullscreen preserves landscape fullscreen',
+      (tester) async {
+    PlatformBridge.resetCache();
+    addTearDown(PlatformBridge.resetCache);
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      appController.dispose();
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('BRTV 北京卫视 4K').first);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.fullscreen_rounded));
+    await tester.pump();
+    tester.view.physicalSize = const Size(840, 420);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('landscape_player_tap_area')), findsOneWidget);
+    expect(find.text('选台'), findsOneWidget);
+
+    PlatformBridge.requestOpenPlayer();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('landscape_player_tap_area')), findsOneWidget);
+    expect(find.text('选台'), findsOneWidget);
+    expect(PlatformBridge.hasPendingOpenPlayer, isFalse);
+  });
+
+  testWidgets(
+      'pending notification open-player request queued before mount opens player directly',
+      (tester) async {
+    PlatformBridge.resetCache();
+    addTearDown(PlatformBridge.resetCache);
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      appController.dispose();
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    // Queue cold-start notification tap before channels exist / PhoneLiveShell mounts.
+    PlatformBridge.requestOpenPlayer();
+    expect(PlatformBridge.hasPendingOpenPlayer, isTrue);
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('portrait_player_tap_area')), findsOneWidget);
+    expect(find.text('订阅与局域网网关'), findsNothing);
+    expect(PlatformBridge.hasPendingOpenPlayer, isFalse);
   });
 }

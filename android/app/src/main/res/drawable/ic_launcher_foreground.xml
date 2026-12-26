@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="54"
+        android:translateY="54"
+        android:scaleX="0.0865"
+        android:scaleY="0.0865">
+        <group
+            android:translateX="-506"
+            android:translateY="-500">
+            <!-- Soft drop shadows -->
+            <path
+                android:fillColor="#2A140933"
+                android:pathData="M302,386 H598 A76,76 0 0,1 674,462 V646 A76,76 0 0,1 598,722 H302 A76,76 0 0,1 226,646 V462 A76,76 0 0,1 302,386 Z" />
+            <path
+                android:fillColor="#22140933"
+                android:pathData="M390,744 H510 A12,12 0 0,1 522,756 A12,12 0 0,1 510,768 H390 A12,12 0 0,1 378,756 A12,12 0 0,1 390,744 Z" />
+
+            <!-- LAN broadcast signal arcs -->
+            <path
+                android:pathData="M644.8,314.3 A78,78 0 0,1 715.7,385.2"
+                android:strokeColor="#F0EADDFF"
+                android:strokeWidth="28"
+                android:strokeLineCap="round" />
+            <path
+                android:pathData="M649.7,258.5 A134,134 0 0,1 771.5,380.3"
+                android:strokeColor="#B8D0BCFF"
+                android:strokeWidth="28"
+                android:strokeLineCap="round" />
+
+            <!-- Main rounded TV tile -->
+            <path android:pathData="M302,368 H598 A76,76 0 0,1 674,444 V628 A76,76 0 0,1 598,704 H302 A76,76 0 0,1 226,628 V444 A76,76 0 0,1 302,368 Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:type="linear"
+                        android:startX="450"
+                        android:startY="368"
+                        android:endX="450"
+                        android:endY="704"
+                        android:startColor="#FFFFFF"
+                        android:endColor="#F1EAFF" />
+                </aapt:attr>
+            </path>
+
+            <!-- Minimalist stand pill -->
+            <path
+                android:fillColor="#E0EADDFF"
+                android:pathData="M390,732 H510 A12,12 0 0,1 522,744 A12,12 0 0,1 510,756 H390 A12,12 0 0,1 378,744 A12,12 0 0,1 390,732 Z" />
+
+            <!-- Interlocking M3 "L" bracket -->
+            <path
+                android:pathData="M314,452 L314,598 Q314,624 340,624 L478,624"
+                android:strokeColor="#6750A4"
+                android:strokeWidth="34"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round" />
+
+            <!-- Play triangle subtle shadow -->
+            <path
+                android:fillColor="#263F2885"
+                android:pathData="M412,444 C412,421 436,408 456,420 L560,479 C580,491 580,519 560,531 L456,590 C436,602 412,589 412,566 Z" />
+
+            <!-- Smooth rounded Play triangle -->
+            <path android:pathData="M412,436 C412,413 436,400 456,412 L560,471 C580,483 580,511 560,523 L456,582 C436,594 412,581 412,558 Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:type="linear"
+                        android:startX="412"
+                        android:startY="406"
+                        android:endX="576"
+                        android:endY="588"
+                        android:startColor="#7C5CE6"
+                        android:endColor="#3F2885" />
+                </aapt:attr>
+            </path>
+
+            <!-- Coral LIVE indicator dot -->
+            <path android:pathData="M576,442 A14,14 0 1,0 604,442 A14,14 0 1,0 576,442 Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:type="linear"
+                        android:startX="576"
+                        android:startY="428"
+                        android:endX="604"
+                        android:endY="456"
+                        android:startColor="#FF7B8E"
+                        android:endColor="#E54D69" />
+                </aapt:attr>
+            </path>
+            <path
+                android:fillColor="#B8FFD8E4"
+                android:pathData="M582,438 A4,4 0 1,0 590,438 A4,4 0 1,0 582,438 Z" />
+        </group>
+    </group>
+</vector>

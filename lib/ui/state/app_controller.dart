@@ -207,6 +207,8 @@ class AppController extends ChangeNotifier {
 
   Future<void> initialize() async {
     PlatformBridge.ensureCallHandlerInitialized();
+    final openedFromNotification =
+        await PlatformBridge.consumeNativePendingOpenPlayer();
     _settings = settingsRepo.load();
     playback.updateSettings(_settings);
     if (autoDetectPlatformTv) {
@@ -224,18 +226,21 @@ class AppController extends ChangeNotifier {
     final active = _activeSubscription;
     if (active != null && active.id != null && _allChannels.isNotEmpty) {
       Channel? initial;
-      if (_settings.resumeLastChannel) {
+      if (_settings.resumeLastChannel || openedFromNotification) {
         final lastId = await subscriptionRepo.getLastWatchedChannelId(active.id!);
         if (lastId != null) {
           final hit = _allChannels.where((c) => c.id == lastId);
           if (hit.isNotEmpty) initial = hit.first;
         }
       }
-      if (initial == null && isTvMode) {
+      if (initial == null && (isTvMode || openedFromNotification)) {
         initial = _allChannels.first;
       }
       if (initial != null) {
         await playChannel(initial);
+      }
+      if (openedFromNotification && playback.currentChannel != null) {
+        PlatformBridge.requestOpenPlayer();
       }
       if (!active.isDemo) {
         unawaited(probeActiveServer());

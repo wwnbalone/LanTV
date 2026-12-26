@@ -15,13 +15,14 @@ import 'quality_badge.dart';
 import 'quality_switcher_sheet.dart';
 import 'update_check_dialog.dart';
 
-enum _PhoneViewMode { browse, portraitPlayer, landscapeFullscreen }
-
-/// Android phone shell inspired by Simple Live and M3UAndroid:
-/// - Browse home: clean M3U Search Bar, list/2-col grid toggle, underline groups,
-///   Mini Player resume bar, and pure 3-item Material 3 NavigationBar (`直播`/`收藏`/`我的`)
-/// - Portrait player: edge-to-edge 16:9 player + inline quality strip + quick list
-/// - Landscape fullscreen: brightness/volume vertical gestures + slide-over quick list
+/// Android phone shell with a unified Live player home:
+/// - Portrait Live tab (`直播`): docked edge-to-edge 16:9 player + compact
+///   channel info/quality/favorite bar + underline groups with collapsible search
+///   and list/2-col grid toggle
+/// - Portrait Me tab (`我的`): subscription summary, settings, update check, and
+///   a mini playback bar with play/pause and quick return to video
+/// - Landscape fullscreen: brightness/volume vertical gestures, persistent clock,
+///   quick channel slide-over, and quality picker overlay
 class PhoneLiveShell extends StatefulWidget {
   const PhoneLiveShell({
     super.key,
@@ -46,14 +47,20 @@ class PhoneLiveShell extends StatefulWidget {
 
 class _PhoneLiveShellState extends State<PhoneLiveShell> {
   static const Duration _controlsAutoHideDelay = Duration(milliseconds: 3500);
+  static const double _landscapeChannelItemExtent = 46.0;
+  static const double _portraitChannelItemExtent = 60.0;
 
   final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   final ScrollController _landscapeChannelScrollCtrl = ScrollController();
   final ScrollController _portraitChannelScrollCtrl = ScrollController();
 
-  _PhoneViewMode _viewMode = _PhoneViewMode.browse;
-  int _navIndex = 0; // 0: 直播, 1: 收藏, 2: 我的
+  bool _isLandscapeFullscreen = false;
+  int _navIndex = 0; // 0: 直播, 1: 我的
   bool _gridMode = false;
+  bool _searchExpanded = false;
+  bool _portraitQualityOpen = false;
+  int? _lastChannelId;
   bool _portraitControlsVisible = true;
   bool _landscapeControlsVisible = true;
   bool _landscapeDrawerOpen = false;
@@ -80,7 +87,13 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   void initState() {
     super.initState();
     widget.app.playback.addListener(_onPlaybackChanged);
+    PlatformBridge.openPlayerSignal.addListener(_onOpenPlayerSignal);
     _lastShownStatusNotice = widget.app.playback.statusNotice;
+    _lastChannelId = widget.app.playback.currentChannel?.id;
+    if (_lastChannelId != null) {
+      _schedulePortraitControlsHide();
+      _scrollPortraitToActive();
+    }
     _clockTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       final now = DateTime.now();
       if (mounted && (now.minute != _now.minute || now.hour != _now.hour)) {
@@ -88,6 +101,45 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       }
     });
     unawaited(_initPipSupport());
+  }
+
+  void _onOpenPlayerSignal() => _handlePendingOpenPlayer();
+
+  void _handlePendingOpenPlayer({bool inBuildPhase = false}) {
+    if (!mounted || !PlatformBridge.hasPendingOpenPlayer) return;
+    if (widget.app.playback.currentChannel == null) return;
+    if (!PlatformBridge.consumeOpenPlayerRequest()) return;
+    if (_isLandscapeFullscreen) return;
+
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    if (inBuildPhase) {
+      _portraitControlsHideTimer?.cancel();
+      _controlsHideTimer?.cancel();
+      _landscapeDrawerOpen = false;
+      _landscapeQualityOpen = false;
+      _portraitQualityOpen = false;
+      _enteredLandscapeManually = false;
+      if (isLandscape) {
+        _isLandscapeFullscreen = true;
+        _landscapeControlsVisible = true;
+        unawaited(PlatformBridge.setFullscreen(true));
+        _scheduleControlsHide();
+      } else {
+        _navIndex = 0;
+        _portraitControlsVisible = true;
+        _schedulePortraitControlsHide();
+        _scrollPortraitToActive();
+      }
+      _syncPipConfig();
+      return;
+    }
+
+    if (isLandscape) {
+      _enterLandscape(manualLock: false);
+    } else {
+      _switchToLiveTab();
+    }
   }
 
   Future<void> _initPipSupport() async {
@@ -106,6 +158,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       oldWidget.app.playback.removeListener(_onPlaybackChanged);
       widget.app.playback.addListener(_onPlaybackChanged);
       _lastShownStatusNotice = widget.app.playback.statusNotice;
+      _lastChannelId = widget.app.playback.currentChannel?.id;
     }
     if (oldWidget.isInPipMode && !widget.isInPipMode) {
       _pipExitGuardUntil = DateTime.now().add(const Duration(milliseconds: 600));
@@ -114,12 +167,27 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   }
 
   void _onPlaybackChanged() {
+    _handlePendingOpenPlayer();
     _syncPipConfig();
+
+    final nextId = widget.app.playback.currentChannel?.id;
+    if (nextId != _lastChannelId) {
+      _lastChannelId = nextId;
+      if (mounted && nextId != null && !_isLandscapeFullscreen && _navIndex == 0) {
+        if (!_portraitControlsVisible) {
+          setState(() => _portraitControlsVisible = true);
+        }
+        _schedulePortraitControlsHide();
+        _scrollPortraitToActive();
+      }
+    }
+
     final notice = widget.app.playback.statusNotice;
     if (notice == _lastShownStatusNotice) return;
     _lastShownStatusNotice = notice;
     if (!mounted || notice.isEmpty) return;
-    if (_viewMode != _PhoneViewMode.browse && !widget.app.playback.isDemoPlayback) {
+    if ((_isLandscapeFullscreen || _navIndex == 0) &&
+        !widget.app.playback.isDemoPlayback) {
       _showGestureHud(notice, Icons.swap_horiz_rounded);
     }
   }
@@ -131,7 +199,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     final ch = playback.currentChannel;
     final engine = playback.engineState;
     final autoEnter = app.settings.autoPipOnBackground &&
-        _viewMode != _PhoneViewMode.browse &&
+        (_isLandscapeFullscreen || _navIndex == 0) &&
         ch != null &&
         !playback.isDemoPlayback &&
         (engine.isPlaying || engine.isBuffering);
@@ -171,36 +239,45 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     final orientation = MediaQuery.orientationOf(context);
     final prev = _lastOrientation;
     _lastOrientation = orientation;
-    if (prev == null || prev == orientation) return;
+    if (prev == null || prev == orientation) {
+      _handlePendingOpenPlayer(inBuildPhase: true);
+      return;
+    }
 
     // Ignore orientation flips caused by entering or exiting PiP window.
     if (widget.isInPipMode ||
         (_pipExitGuardUntil != null &&
             DateTime.now().isBefore(_pipExitGuardUntil!))) {
+      _handlePendingOpenPlayer(inBuildPhase: true);
       return;
     }
 
     if (prev == Orientation.portrait &&
         orientation == Orientation.landscape &&
-        _viewMode == _PhoneViewMode.portraitPlayer) {
+        !_isLandscapeFullscreen &&
+        _navIndex == 0 &&
+        widget.app.playback.currentChannel != null) {
       _orientationUnlockTimer?.cancel();
       _portraitControlsHideTimer?.cancel();
       setState(() {
-        _viewMode = _PhoneViewMode.landscapeFullscreen;
+        _isLandscapeFullscreen = true;
         _enteredLandscapeManually = false;
+        _portraitQualityOpen = false;
         _landscapeControlsVisible = true;
         _landscapeDrawerOpen = false;
         _landscapeQualityOpen = false;
       });
       unawaited(PlatformBridge.setFullscreen(true));
       _scheduleControlsHide();
+      _syncPipConfig();
     } else if (prev == Orientation.landscape &&
         orientation == Orientation.portrait &&
-        _viewMode == _PhoneViewMode.landscapeFullscreen &&
+        _isLandscapeFullscreen &&
         !_enteredLandscapeManually) {
       _controlsHideTimer?.cancel();
       setState(() {
-        _viewMode = _PhoneViewMode.portraitPlayer;
+        _isLandscapeFullscreen = false;
+        _navIndex = 0;
         _landscapeDrawerOpen = false;
         _landscapeQualityOpen = false;
         _portraitControlsVisible = true;
@@ -208,11 +285,14 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       unawaited(PlatformBridge.setFullscreen(false));
       _schedulePortraitControlsHide();
       _scrollPortraitToActive();
+      _syncPipConfig();
     }
+    _handlePendingOpenPlayer(inBuildPhase: true);
   }
 
   @override
   void dispose() {
+    PlatformBridge.openPlayerSignal.removeListener(_onOpenPlayerSignal);
     widget.app.playback.removeListener(_onPlaybackChanged);
     _gestureHudTimer?.cancel();
     _portraitControlsHideTimer?.cancel();
@@ -220,61 +300,61 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     _orientationUnlockTimer?.cancel();
     _clockTimer?.cancel();
     _searchCtrl.dispose();
+    _searchFocusNode.dispose();
     _landscapeChannelScrollCtrl.dispose();
     _portraitChannelScrollCtrl.dispose();
-    if (_viewMode == _PhoneViewMode.landscapeFullscreen) {
+    if (_isLandscapeFullscreen) {
       unawaited(PlatformBridge.setFullscreen(false));
     }
     unawaited(SystemChrome.setPreferredOrientations(const []));
     super.dispose();
   }
 
-  void _openPlayer() {
-    if (MediaQuery.orientationOf(context) == Orientation.landscape) {
-      _enterLandscape(manualLock: false);
-    } else {
-      _enterPortraitPlayer();
-    }
-  }
-
-  void _enterPortraitPlayer() {
+  void _switchToLiveTab() {
     _controlsHideTimer?.cancel();
     setState(() {
-      _viewMode = _PhoneViewMode.portraitPlayer;
-      _landscapeDrawerOpen = false;
-      _landscapeQualityOpen = false;
-      _enteredLandscapeManually = false;
+      _navIndex = 0;
+      _portraitQualityOpen = false;
       _portraitControlsVisible = true;
     });
-    _schedulePortraitControlsHide();
-    _scrollPortraitToActive();
+    if (widget.app.playback.currentChannel != null) {
+      _schedulePortraitControlsHide();
+      _scrollPortraitToActive();
+    }
     _syncPipConfig();
   }
 
-  void _returnToBrowse() {
-    _portraitControlsHideTimer?.cancel();
-    _controlsHideTimer?.cancel();
-    _orientationUnlockTimer?.cancel();
-    final wasFullscreen = _viewMode == _PhoneViewMode.landscapeFullscreen;
-    setState(() {
-      _viewMode = _PhoneViewMode.browse;
-      _landscapeDrawerOpen = false;
-      _landscapeQualityOpen = false;
-      _enteredLandscapeManually = false;
-    });
-    if (wasFullscreen) {
-      unawaited(PlatformBridge.setFullscreen(false));
+  void _onNavDestinationSelected(int idx) {
+    if (idx == _navIndex) {
+      if (idx == 0) _scrollPortraitToActive();
+      return;
     }
-    unawaited(SystemChrome.setPreferredOrientations(const []));
+    if (idx == 0) {
+      _switchToLiveTab();
+      return;
+    }
+    _portraitControlsHideTimer?.cancel();
+    setState(() {
+      _navIndex = idx;
+      _portraitQualityOpen = false;
+    });
     _syncPipConfig();
+  }
+
+  void _closeSearch() {
+    _searchCtrl.clear();
+    widget.app.setSearchQuery('');
+    _searchFocusNode.unfocus();
+    setState(() => _searchExpanded = false);
   }
 
   void _enterLandscape({bool manualLock = true}) {
     _portraitControlsHideTimer?.cancel();
     _orientationUnlockTimer?.cancel();
     setState(() {
-      _viewMode = _PhoneViewMode.landscapeFullscreen;
+      _isLandscapeFullscreen = true;
       _enteredLandscapeManually = manualLock;
+      _portraitQualityOpen = false;
       _landscapeControlsVisible = true;
       _landscapeDrawerOpen = false;
       _landscapeQualityOpen = false;
@@ -289,13 +369,15 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       );
     }
     _scheduleControlsHide();
+    _syncPipConfig();
   }
 
   void _exitLandscape() {
     _controlsHideTimer?.cancel();
     _orientationUnlockTimer?.cancel();
     setState(() {
-      _viewMode = _PhoneViewMode.portraitPlayer;
+      _isLandscapeFullscreen = false;
+      _navIndex = 0;
       _landscapeDrawerOpen = false;
       _landscapeQualityOpen = false;
       _enteredLandscapeManually = false;
@@ -308,24 +390,24 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       ]),
     );
     _orientationUnlockTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (mounted && _viewMode != _PhoneViewMode.landscapeFullscreen) {
+      if (mounted && !_isLandscapeFullscreen) {
         unawaited(SystemChrome.setPreferredOrientations(const []));
       }
     });
     _schedulePortraitControlsHide();
     _scrollPortraitToActive();
+    _syncPipConfig();
   }
-
-  static const double _landscapeChannelItemExtent = 46.0;
-  static const double _portraitChannelItemExtent = 52.0;
 
   void _openLandscapeDrawer() {
     final app = widget.app;
     final ch = app.playback.currentChannel;
     if (ch != null) {
       app.ensureChannelVisibleInFilter(ch);
-      if (app.searchQuery.isEmpty && _searchCtrl.text.isNotEmpty) {
+      if (app.searchQuery.isEmpty &&
+          (_searchCtrl.text.isNotEmpty || _searchExpanded)) {
         _searchCtrl.clear();
+        _searchExpanded = false;
       }
     }
     _controlsHideTimer?.cancel();
@@ -359,7 +441,9 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   void _scrollPortraitToActive() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
-          _viewMode != _PhoneViewMode.portraitPlayer ||
+          _isLandscapeFullscreen ||
+          _navIndex != 0 ||
+          _gridMode ||
           !_portraitChannelScrollCtrl.hasClients) {
         return;
       }
@@ -379,7 +463,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   void _schedulePortraitControlsHide() {
     _portraitControlsHideTimer?.cancel();
     _portraitControlsHideTimer = Timer(_controlsAutoHideDelay, () {
-      if (mounted && _viewMode == _PhoneViewMode.portraitPlayer) {
+      if (mounted && !_isLandscapeFullscreen && _navIndex == 0) {
         setState(() => _portraitControlsVisible = false);
       }
     });
@@ -399,7 +483,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     _controlsHideTimer?.cancel();
     _controlsHideTimer = Timer(_controlsAutoHideDelay, () {
       if (mounted &&
-          _viewMode == _PhoneViewMode.landscapeFullscreen &&
+          _isLandscapeFullscreen &&
           !_landscapeDrawerOpen &&
           !_landscapeQualityOpen) {
         setState(() => _landscapeControlsVisible = false);
@@ -420,20 +504,6 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
 
   String _clockLabel() {
     return '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}';
-  }
-
-  List<Channel> _channelsForBrowse() {
-    final app = widget.app;
-    if (_navIndex == 1) {
-      final q = _searchCtrl.text.trim().toLowerCase();
-      return app.allChannels.where((ch) {
-        if (!ch.isFavorite) return false;
-        if (q.isEmpty) return true;
-        return ch.name.toLowerCase().contains(q) ||
-            ch.channelNumber.toString() == q;
-      }).toList(growable: false);
-    }
-    return app.filteredChannels;
   }
 
   @override
@@ -457,16 +527,18 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       );
     }
 
-    final child = switch (_viewMode) {
-      _PhoneViewMode.landscapeFullscreen => _buildLandscapeFullscreen(context),
-      _PhoneViewMode.portraitPlayer => _buildPortraitPlayer(context),
-      _PhoneViewMode.browse => _buildBrowseScaffold(context),
-    };
+    final child = _isLandscapeFullscreen
+        ? _buildLandscapeFullscreen(context)
+        : _buildPortraitMainScaffold(context);
+
     return PopScope(
-      canPop: _viewMode == _PhoneViewMode.browse,
+      canPop: !_isLandscapeFullscreen &&
+          !_portraitQualityOpen &&
+          !_searchExpanded &&
+          _navIndex == 0,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_viewMode == _PhoneViewMode.landscapeFullscreen) {
+        if (_isLandscapeFullscreen) {
           if (_landscapeQualityOpen) {
             setState(() => _landscapeQualityOpen = false);
             if (_landscapeControlsVisible) _scheduleControlsHide();
@@ -476,8 +548,12 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
           } else {
             _exitLandscape();
           }
-        } else if (_viewMode == _PhoneViewMode.portraitPlayer) {
-          _returnToBrowse();
+        } else if (_portraitQualityOpen) {
+          setState(() => _portraitQualityOpen = false);
+        } else if (_searchExpanded) {
+          _closeSearch();
+        } else if (_navIndex != 0) {
+          _switchToLiveTab();
         }
       },
       child: child,
@@ -485,185 +561,629 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   }
 
   // -----------------------------------------------------------
-  // State A: Browse Home (Simple Live + M3UAndroid)
+  // Unified Portrait Main Shell (`直播` + `我的`)
   // -----------------------------------------------------------
-  Widget _buildBrowseScaffold(BuildContext context) {
+  Widget _buildPortraitMainScaffold(BuildContext context) {
     final c = AppTheme.colorsOf(context);
     final app = widget.app;
-    final activeCh = app.playback.currentChannel;
+    final ch = app.playback.currentChannel;
 
-    return Scaffold(
-      backgroundColor: c.surface,
-      body: SafeArea(
-        bottom: false,
-        child: _navIndex == 2
-            ? _buildMeTab(context, c)
-            : Column(
-                children: [
-                  _buildSearchBar(c),
-                  if (_navIndex == 0) _buildUnderlineGroups(c),
-                  Expanded(child: _buildBrowseContent(c)),
-                  if (activeCh != null) _buildMiniPlayerBar(c, activeCh),
-                ],
-              ),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _navIndex,
-        onDestinationSelected: (idx) => setState(() => _navIndex = idx),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.live_tv_outlined),
-            selectedIcon: Icon(Icons.live_tv_rounded),
-            label: '直播',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.star_outline_rounded),
-            selectedIcon: Icon(Icons.star_rounded),
-            label: '收藏',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline_rounded),
-            selectedIcon: Icon(Icons.person_rounded),
-            label: '我的',
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSearchBar(AppColors c) {
-    final app = widget.app;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Container(
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: c.surfaceContainer,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.search_rounded, size: 19, color: c.onSurfaceVar),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _searchCtrl,
-                      style: TextStyle(fontSize: 13.5, color: c.onSurface),
-                      decoration: InputDecoration(
-                        filled: false,
-                        isDense: true,
-                        hintText: _navIndex == 1 ? '搜索收藏频道...' : '搜索频道...',
-                        hintStyle: TextStyle(
-                          fontSize: 13,
-                          color: c.onSurfaceVar,
-                        ),
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                      onChanged: (v) {
-                        if (_navIndex == 0) app.setSearchQuery(v);
-                        setState(() {});
-                      },
-                    ),
+    return Stack(
+      children: [
+        Scaffold(
+          backgroundColor: c.surface,
+          body: _navIndex == 1
+              ? SafeArea(
+                  bottom: false,
+                  child: Column(
+                    children: [
+                      Expanded(child: _buildMeTab(context, c)),
+                      if (ch != null) _buildMiniPlayerBar(c, ch),
+                    ],
                   ),
-                  if (_searchCtrl.text.isNotEmpty)
-                    InkWell(
-                      onTap: () {
-                        _searchCtrl.clear();
-                        app.setSearchQuery('');
-                        setState(() {});
-                      },
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: 17,
-                        color: c.onSurfaceVar,
-                      ),
-                    ),
-                ],
+                )
+              : _buildLiveTab(context, c),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: _navIndex,
+            onDestinationSelected: _onNavDestinationSelected,
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.live_tv_outlined),
+                selectedIcon: Icon(Icons.live_tv_rounded),
+                label: '直播',
               ),
+              NavigationDestination(
+                icon: Icon(Icons.person_outline_rounded),
+                selectedIcon: Icon(Icons.person_rounded),
+                label: '我的',
+              ),
+            ],
+          ),
+        ),
+        if (_portraitQualityOpen)
+          Positioned.fill(
+            child: QualitySwitcherOverlay(
+              controller: app,
+              onSelected: (idx) {
+                final selected =
+                    ch != null && idx >= 0 && idx < ch.sources.length
+                        ? ch.sources[idx].displayTag
+                        : '';
+                if (selected.isNotEmpty) {
+                  _showGestureHud(
+                    '已切换画质：$selected',
+                    Icons.high_quality_rounded,
+                  );
+                }
+              },
+              onClose: () => setState(() => _portraitQualityOpen = false),
             ),
           ),
-          const SizedBox(width: 8),
-          IconButton(
-            tooltip: _gridMode ? '切换列表视图' : '切换网格视图',
-            style: IconButton.styleFrom(
-              backgroundColor: c.surfaceContainer,
-              minimumSize: const Size(44, 44),
-            ),
-            icon: Icon(
-              _gridMode ? Icons.view_list_rounded : Icons.grid_view_rounded,
-              size: 20,
-              color: c.onSurface,
-            ),
-            onPressed: () => setState(() => _gridMode = !_gridMode),
-          ),
-        ],
-      ),
+      ],
     );
   }
 
-  Widget _buildUnderlineGroups(AppColors c) {
+  Widget _buildLiveTab(BuildContext context, AppColors c) {
     final app = widget.app;
-    final groups = app.groups;
-    return Container(
-      height: 40,
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: c.outlineVariant)),
-      ),
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: groups.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 18),
-        itemBuilder: (context, idx) {
-          final g = groups[idx];
-          final selected = g == app.selectedGroup;
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => app.selectGroup(g),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Text(
-                  g,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                    color: selected ? c.primary : c.onSurfaceVar,
+    final playback = app.playback;
+    final ch = playback.currentChannel;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return Column(
+          children: [
+            Container(
+              color: Colors.black,
+              child: SafeArea(
+                bottom: false,
+                child: ch != null
+                    ? _buildPortraitVideoHeader(context, constraints, ch)
+                    : _buildPortraitIdleBanner(c),
+              ),
+            ),
+            if (ch != null) _buildPortraitChannelInfoBar(c, ch),
+            _buildGroupAndSearchBar(c),
+            Expanded(child: _buildChannelCollection(c)),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildPortraitVideoHeader(
+    BuildContext context,
+    BoxConstraints constraints,
+    Channel ch,
+  ) {
+    final playback = widget.app.playback;
+    final src = playback.activeSource;
+    final videoHeight = math.min(
+      constraints.maxWidth * 9 / 16,
+      math.max(140.0, constraints.maxHeight * 0.45),
+    );
+    final isPlaying = playback.engineState.isPlaying;
+
+    return SizedBox(
+      width: constraints.maxWidth,
+      height: videoHeight,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.videoView,
+          Positioned.fill(
+            child: GestureDetector(
+              key: const Key('portrait_player_tap_area'),
+              behavior: HitTestBehavior.opaque,
+              onTap: _togglePortraitControls,
+            ),
+          ),
+          if (widget.showBufferingPill)
+            const Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2.2,
+                color: Colors.white,
+              ),
+            ),
+          if (_gestureHudText.isNotEmpty)
+            Center(
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.darkColors.overlay,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(_gestureHudIcon, color: Colors.white, size: 17),
+                      const SizedBox(width: 6),
+                      Text(
+                        _gestureHudText,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                Container(
-                  height: 2.5,
-                  width: selected ? 20 : 0,
-                  decoration: BoxDecoration(
-                    color: c.primary,
-                    borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          if (_pipSupported && !playback.isDemoPlayback)
+            Positioned(
+              top: 6,
+              right: 6,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                child: _portraitControlsVisible
+                    ? IconButton(
+                        key: const ValueKey('portrait_pip_button'),
+                        tooltip: '小窗播放',
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.black45,
+                        ),
+                        icon: const Icon(
+                          Icons.picture_in_picture_alt_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        onPressed: () {
+                          _schedulePortraitControlsHide();
+                          unawaited(_enterPipManually());
+                        },
+                      )
+                    : const SizedBox.shrink(
+                        key: ValueKey('portrait_pip_hidden'),
+                      ),
+              ),
+            ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: _portraitControlsVisible
+                  ? Container(
+                      key: const ValueKey('portrait_bottom_bar'),
+                      padding: const EdgeInsets.fromLTRB(10, 14, 6, 6),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [
+                            Colors.black54,
+                            Colors.transparent,
+                          ],
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const LiveStatusPill(
+                            isCatchup: false,
+                            compact: true,
+                          ),
+                          if (src != null && src.displayTag.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            QualityBadge(
+                              label: src.displayTag,
+                              compact: true,
+                              onDarkVideo: true,
+                            ),
+                          ],
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: StreamTelemetryPill(
+                              diagnostics: playback.engineState.diagnostics,
+                              onDarkVideo: true,
+                            ),
+                          ),
+                          IconButton(
+                            key: const Key('portrait_play_pause_button'),
+                            tooltip: isPlaying ? '暂停' : '播放',
+                            visualDensity: VisualDensity.compact,
+                            style: IconButton.styleFrom(
+                              backgroundColor: Colors.black45,
+                            ),
+                            icon: Icon(
+                              isPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                            onPressed: () {
+                              _schedulePortraitControlsHide();
+                              unawaited(playback.togglePlayPause());
+                            },
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            tooltip: '全屏播放',
+                            visualDensity: VisualDensity.compact,
+                            style: IconButton.styleFrom(
+                              backgroundColor: Colors.black45,
+                            ),
+                            icon: const Icon(
+                              Icons.fullscreen_rounded,
+                              color: Colors.white,
+                              size: 22,
+                            ),
+                            onPressed: () => _enterLandscape(manualLock: true),
+                          ),
+                        ],
+                      ),
+                    )
+                  : const SizedBox.shrink(
+                      key: ValueKey('portrait_bottom_bar_hidden'),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPortraitIdleBanner(AppColors c) {
+    final app = widget.app;
+    final hasRecent = app.recentChannels.isNotEmpty;
+    final target =
+        hasRecent ? app.recentChannels.first : (app.allChannels.isNotEmpty ? app.allChannels.first : null);
+
+    return Container(
+      key: const Key('portrait_idle_banner'),
+      height: 104,
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF1A2230), Color(0xFF0A0C10)],
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.live_tv_rounded,
+              color: Color(0xFF9EC0E6),
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '选择一个频道开始观看',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                SizedBox(height: 2),
+                Text(
+                  '点击下方频道列表即可播放',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: Colors.white60,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
-          );
-        },
+          ),
+          if (target != null) ...[
+            const SizedBox(width: 8),
+            FilledButton.tonal(
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.white.withValues(alpha: 0.16),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              onPressed: () => unawaited(app.playChannel(target)),
+              child: Text(
+                hasRecent ? '继续上次频道' : '播放第一台',
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
 
-  Widget _buildBrowseContent(AppColors c) {
+  Widget _buildPortraitChannelInfoBar(AppColors c, Channel ch) {
     final app = widget.app;
-    final channels = _channelsForBrowse();
+    final src = app.playback.activeSource;
+    final epg = app.currentProgramFor(ch);
+    final isFav = ch.isFavorite;
+    final hasMultiQuality = ch.sources.length > 1;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: c.surfaceLow,
+        border: Border(bottom: BorderSide(color: c.outlineVariant)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  ch.name,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: c.onSurface,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  epg?.title.isNotEmpty == true
+                      ? epg!.title
+                      : 'CH ${ch.channelNumber.toString().padLeft(2, '0')} · ${ch.groupTitle}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: c.onSurfaceVar,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          if (src != null && src.displayTag.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            if (hasMultiQuality)
+              Material(
+                color: c.primaryContainer,
+                borderRadius: BorderRadius.circular(999),
+                child: InkWell(
+                  key: const Key('portrait_quality_pill'),
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => setState(() => _portraitQualityOpen = true),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    child: Text(
+                      '${src.displayTag} ▾',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else
+              QualityBadge(label: src.displayTag),
+          ],
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: isFav ? '取消收藏' : '收藏频道',
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              backgroundColor: c.surfaceContainer,
+            ),
+            icon: Icon(
+              isFav ? Icons.star_rounded : Icons.star_outline_rounded,
+              color: isFav ? c.primary : c.onSurfaceVar,
+              size: 20,
+            ),
+            onPressed: () => app.toggleFavorite(ch),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupAndSearchBar(AppColors c) {
+    final app = widget.app;
+    final showSearch = _searchExpanded || _searchCtrl.text.isNotEmpty;
+
+    return Container(
+      height: 44,
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(bottom: BorderSide(color: c.outlineVariant)),
+      ),
+      child: showSearch
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(12, 5, 6, 5),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      height: 34,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: c.surfaceContainer,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.search_rounded,
+                            size: 17,
+                            color: c.onSurfaceVar,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: TextField(
+                              key: const Key('live_search_field'),
+                              controller: _searchCtrl,
+                              focusNode: _searchFocusNode,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: c.onSurface,
+                              ),
+                              decoration: InputDecoration(
+                                filled: false,
+                                isDense: true,
+                                hintText: '搜索频道或台号...',
+                                hintStyle: TextStyle(
+                                  fontSize: 12.5,
+                                  color: c.onSurfaceVar,
+                                ),
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                              onChanged: (v) {
+                                app.setSearchQuery(v);
+                                setState(() {});
+                              },
+                            ),
+                          ),
+                          if (_searchCtrl.text.isNotEmpty)
+                            InkWell(
+                              onTap: () {
+                                _searchCtrl.clear();
+                                app.setSearchQuery('');
+                                setState(() {});
+                              },
+                              child: Icon(
+                                Icons.close_rounded,
+                                size: 16,
+                                color: c.onSurfaceVar,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _closeSearch,
+                    child: const Text('取消'),
+                  ),
+                ],
+              ),
+            )
+          : Row(
+              children: [
+                Expanded(
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    itemCount: app.groups.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 16),
+                    itemBuilder: (context, idx) {
+                      final g = app.groups[idx];
+                      final selected = g == app.selectedGroup;
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => app.selectGroup(g),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Text(
+                              g,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: selected ? c.primary : c.onSurfaceVar,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Container(
+                              height: 2.5,
+                              width: selected ? 20 : 0,
+                              decoration: BoxDecoration(
+                                color: c.primary,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                IconButton(
+                  key: const Key('live_search_toggle'),
+                  tooltip: '搜索频道',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    Icons.search_rounded,
+                    size: 20,
+                    color: c.onSurfaceVar,
+                  ),
+                  onPressed: () {
+                    setState(() => _searchExpanded = true);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && _searchExpanded) {
+                        _searchFocusNode.requestFocus();
+                      }
+                    });
+                  },
+                ),
+                IconButton(
+                  key: const Key('live_grid_toggle'),
+                  tooltip: _gridMode ? '切换列表视图' : '切换网格视图',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    _gridMode
+                        ? Icons.view_list_rounded
+                        : Icons.grid_view_rounded,
+                    size: 20,
+                    color: c.onSurfaceVar,
+                  ),
+                  onPressed: () {
+                    final next = !_gridMode;
+                    setState(() => _gridMode = next);
+                    if (!next) _scrollPortraitToActive();
+                  },
+                ),
+                const SizedBox(width: 4),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildChannelCollection(AppColors c) {
+    final app = widget.app;
+    final channels = app.filteredChannels;
     final activeId = app.playback.currentChannel?.id;
+    final isSearching = _searchCtrl.text.trim().isNotEmpty;
 
     if (channels.isEmpty) {
+      final emptyMsg = isSearching
+          ? '未找到匹配的频道'
+          : app.selectedGroup == '收藏'
+              ? '还没有收藏的频道'
+              : '当前分组暂无频道';
       return Center(
         child: Text(
-          _navIndex == 1 ? '还没有收藏的频道' : '当前分组暂无频道',
+          emptyMsg,
           style: TextStyle(fontSize: 13, color: c.onSurfaceVar),
         ),
       );
@@ -688,10 +1208,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
             borderRadius: BorderRadius.circular(16),
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
-              onTap: () async {
-                await app.playChannel(ch);
-                if (mounted) _openPlayer();
-              },
+              onTap: () => unawaited(app.playChannel(ch)),
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(
@@ -757,7 +1274,9 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      controller: _portraitChannelScrollCtrl,
+      itemExtent: _portraitChannelItemExtent,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       itemCount: channels.length,
       itemBuilder: (context, idx) {
         final ch = channels[idx];
@@ -772,14 +1291,11 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
             borderRadius: BorderRadius.circular(14),
             child: InkWell(
               borderRadius: BorderRadius.circular(14),
-              onTap: () async {
-                await app.playChannel(ch);
-                if (mounted) _openPlayer();
-              },
+              onTap: () => unawaited(app.playChannel(ch)),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
-                  vertical: 10,
+                  vertical: 6,
                 ),
                 child: Row(
                   children: [
@@ -792,6 +1308,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
@@ -812,7 +1329,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                                 ? epg!.title
                                 : 'CH ${ch.channelNumber.toString().padLeft(2, '0')} · ${ch.groupTitle}',
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 11.5,
                               color: isActive
                                   ? c.onPrimaryContainer.withValues(alpha: 0.78)
                                   : c.onSurfaceVar,
@@ -823,8 +1340,8 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    if (q.isNotEmpty)
+                    if (q.isNotEmpty) ...[
+                      const SizedBox(width: 8),
                       Text(
                         q,
                         style: TextStyle(
@@ -834,6 +1351,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                               : c.onSurfaceVar,
                         ),
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -846,24 +1364,30 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
 
   Widget _buildMiniPlayerBar(AppColors c, Channel activeCh) {
     final app = widget.app;
+    final playback = app.playback;
+    final engine = playback.engineState;
+    final isPlaying = engine.isPlaying;
+    final isLiveActive = isPlaying || engine.isBuffering || playback.isDemoPlayback;
     final epg = app.currentProgramFor(activeCh);
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
       child: Material(
+        key: const Key('me_mini_player_bar'),
         color: c.surfaceHigh,
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: _openPlayer,
+          onTap: _switchToLiveTab,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
             child: Row(
               children: [
                 Container(
                   width: 7,
                   height: 7,
                   decoration: BoxDecoration(
-                    color: c.live,
+                    color: isLiveActive ? c.live : c.onSurfaceVar,
                     shape: BoxShape.circle,
                   ),
                 ),
@@ -873,7 +1397,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '继续观看 · ${activeCh.name}',
+                        '${isLiveActive ? "正在播放" : "已暂停"} · ${activeCh.name}',
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -895,8 +1419,22 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                     ],
                   ),
                 ),
+                IconButton(
+                  key: const Key('mini_player_play_pause'),
+                  tooltip: isPlaying ? '暂停' : '播放',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    isPlaying
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    color: c.onSurface,
+                    size: 22,
+                  ),
+                  onPressed: () => unawaited(playback.togglePlayPause()),
+                ),
+                const SizedBox(width: 2),
                 Text(
-                  '进入',
+                  '回到画面',
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -1105,408 +1643,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   }
 
   // -----------------------------------------------------------
-  // State B: Portrait Player (Simple Live style)
-  // -----------------------------------------------------------
-  Widget _buildPortraitPlayer(BuildContext context) {
-    final c = AppTheme.colorsOf(context);
-    final app = widget.app;
-    final playback = app.playback;
-    final ch = playback.currentChannel;
-    final src = playback.activeSource;
-    final epg = ch != null ? app.currentProgramFor(ch) : null;
-    final isFav = ch?.isFavorite ?? false;
-
-    return Scaffold(
-      backgroundColor: c.surface,
-      body: Column(
-        children: [
-          Container(
-            color: Colors.black,
-            child: SafeArea(
-              bottom: false,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final videoHeight = math.min(
-                    constraints.maxWidth * 9 / 16,
-                    MediaQuery.sizeOf(context).height * 0.55,
-                  );
-                  return SizedBox(
-                    width: constraints.maxWidth,
-                    height: videoHeight,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        widget.videoView,
-                        Positioned.fill(
-                          child: GestureDetector(
-                            key: const Key('portrait_player_tap_area'),
-                            behavior: HitTestBehavior.opaque,
-                            onTap: _togglePortraitControls,
-                          ),
-                        ),
-                        if (widget.showBufferingPill)
-                          const Center(
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.2,
-                              color: Colors.white,
-                            ),
-                          ),
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 180),
-                            child: _portraitControlsVisible
-                                ? Container(
-                                    key: const ValueKey('portrait_top_bar'),
-                                    padding: const EdgeInsets.fromLTRB(
-                                      6,
-                                      6,
-                                      6,
-                                      14,
-                                    ),
-                                    decoration: const BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                        colors: [
-                                          Colors.black54,
-                                          Colors.transparent,
-                                        ],
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        IconButton(
-                                          style: IconButton.styleFrom(
-                                            backgroundColor: Colors.black45,
-                                          ),
-                                          icon: const Icon(
-                                            Icons.arrow_back_rounded,
-                                            color: Colors.white,
-                                            size: 20,
-                                          ),
-                                          onPressed: _returnToBrowse,
-                                        ),
-                                        Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            if (_pipSupported &&
-                                                !playback.isDemoPlayback)
-                                              IconButton(
-                                                tooltip: '小窗播放',
-                                                style: IconButton.styleFrom(
-                                                  backgroundColor:
-                                                      Colors.black45,
-                                                ),
-                                                icon: const Icon(
-                                                  Icons
-                                                      .picture_in_picture_alt_rounded,
-                                                  color: Colors.white,
-                                                  size: 20,
-                                                ),
-                                                onPressed: _enterPipManually,
-                                              ),
-                                            IconButton(
-                                              style: IconButton.styleFrom(
-                                                backgroundColor: Colors.black45,
-                                              ),
-                                              icon: const Icon(
-                                                Icons.fullscreen_rounded,
-                                                color: Colors.white,
-                                                size: 22,
-                                              ),
-                                              onPressed: () => _enterLandscape(
-                                                manualLock: true,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  )
-                                : const SizedBox.shrink(
-                                    key: ValueKey('portrait_top_bar_hidden'),
-                                  ),
-                          ),
-                        ),
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: IgnorePointer(
-                            child: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 180),
-                              child: _portraitControlsVisible
-                                  ? Container(
-                                      key: const ValueKey('portrait_bottom_bar'),
-                                      padding: const EdgeInsets.fromLTRB(
-                                        10,
-                                        14,
-                                        10,
-                                        8,
-                                      ),
-                                      decoration: const BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.bottomCenter,
-                                          end: Alignment.topCenter,
-                                          colors: [
-                                            Colors.black54,
-                                            Colors.transparent,
-                                          ],
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          const LiveStatusPill(
-                                            isCatchup: false,
-                                            compact: true,
-                                          ),
-                                          const SizedBox(width: 6),
-                                          if (src != null &&
-                                              src.displayTag.isNotEmpty)
-                                            QualityBadge(
-                                              label: src.displayTag,
-                                              compact: true,
-                                              onDarkVideo: true,
-                                            ),
-                                          const SizedBox(width: 6),
-                                          StreamTelemetryPill(
-                                            diagnostics:
-                                                playback.engineState.diagnostics,
-                                            onDarkVideo: true,
-                                          ),
-                                        ],
-                                      ),
-                                    )
-                                  : const SizedBox.shrink(
-                                      key: ValueKey(
-                                        'portrait_bottom_bar_hidden',
-                                      ),
-                                    ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-
-          // Channel info + favorite
-          if (ch != null)
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-              decoration: BoxDecoration(
-                color: c.surfaceLow,
-                border: Border(bottom: BorderSide(color: c.outlineVariant)),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          ch.name,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: c.onSurface,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          epg?.title.isNotEmpty == true
-                              ? epg!.title
-                              : 'CH ${ch.channelNumber.toString().padLeft(2, '0')} · ${ch.groupTitle}',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: c.onSurfaceVar,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    style: IconButton.styleFrom(
-                      backgroundColor: c.surfaceContainer,
-                    ),
-                    icon: Icon(
-                      isFav ? Icons.star_rounded : Icons.star_outline_rounded,
-                      color: isFav ? c.primary : c.onSurfaceVar,
-                    ),
-                    onPressed: () => app.toggleFavorite(ch),
-                  ),
-                ],
-              ),
-            ),
-
-          // Multi-quality horizontal quick strip
-          if (ch != null && ch.sources.length > 1)
-            Container(
-              height: 48,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: c.surfaceLow,
-                border: Border(bottom: BorderSide(color: c.outlineVariant)),
-              ),
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: ch.sources.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (context, idx) {
-                  final active = idx == playback.activeSourceIndex;
-                  return Material(
-                    color: active ? c.primaryContainer : c.surfaceContainer,
-                    borderRadius: BorderRadius.circular(999),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () => app.switchSourceLine(idx),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 4,
-                        ),
-                        child: Center(
-                          child: Text(
-                            ch.sources[idx].displayTag,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: active
-                                  ? c.onPrimaryContainer
-                                  : c.onSurfaceVar,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-
-          // Quick-switch group chips + channel list
-          SizedBox(
-            height: 44,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              itemCount: app.groups.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (context, idx) {
-                final g = app.groups[idx];
-                final selected = g == app.selectedGroup;
-                return Material(
-                  color: selected ? c.primary : c.surfaceContainer,
-                  borderRadius: BorderRadius.circular(999),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: () => app.selectGroup(g),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Center(
-                        child: Text(
-                          g,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight:
-                                selected ? FontWeight.w600 : FontWeight.w400,
-                            color: selected ? c.onPrimary : c.onSurfaceVar,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-
-          Expanded(
-            child: ListView.builder(
-              controller: _portraitChannelScrollCtrl,
-              itemExtent: _portraitChannelItemExtent,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              itemCount: app.filteredChannels.length,
-              itemBuilder: (context, idx) {
-                final item = app.filteredChannels[idx];
-                final active = item.id == ch?.id;
-                final q = item.sources.isNotEmpty
-                    ? item.sources.first.displayTag
-                    : '';
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Material(
-                    color: active ? c.primaryContainer : Colors.transparent,
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () => app.playChannel(item),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 9,
-                        ),
-                        child: Row(
-                          children: [
-                            ChannelLogo(
-                              name: item.name,
-                              logoUrl: item.logoUrl,
-                              width: 34,
-                              height: 28,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                item.name,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: active
-                                      ? c.onPrimaryContainer
-                                      : c.onSurface,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (q.isNotEmpty)
-                              Text(
-                                q,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: active
-                                      ? c.onPrimaryContainer
-                                      : c.onSurfaceVar,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // -----------------------------------------------------------
-  // State C: Landscape Immersive Fullscreen with Gestures
+  // Landscape Immersive Fullscreen with Gestures
   // -----------------------------------------------------------
   Widget _buildLandscapeFullscreen(BuildContext context) {
     final app = widget.app;

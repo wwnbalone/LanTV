@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -62,6 +63,8 @@ class MediaPlaybackService : Service() {
         const val NOTIFICATION_ID = 1001
 
         const val ACTION_UPDATE = "com.lantv.lan_iptv_player.media.UPDATE"
+        const val ACTION_OPEN_PLAYER = "com.lantv.lan_iptv_player.media.OPEN_PLAYER"
+        const val EXTRA_OPEN_PLAYER = "open_player"
         const val ACTION_PLAY = "com.lantv.lan_iptv_player.media.PLAY"
         const val ACTION_PAUSE = "com.lantv.lan_iptv_player.media.PAUSE"
         const val ACTION_TOGGLE = "com.lantv.lan_iptv_player.media.TOGGLE"
@@ -182,12 +185,11 @@ class MediaPlaybackService : Service() {
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         createNotificationChannel()
-        fallbackArtwork = runCatching {
-            BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
-        }.getOrNull()
+        fallbackArtwork = runCatching { loadLauncherArtwork() }.getOrNull()
         currentArtwork = fallbackArtwork
 
         mediaSession = MediaSessionCompat(this, "LanTvMediaSession").apply {
+            setSessionActivity(buildContentPendingIntent())
             setFlags(
                 MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
                     MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
@@ -316,6 +318,17 @@ class MediaPlaybackService : Service() {
             }
             notificationManager.createNotificationChannel(channel)
         }
+    }
+
+    private fun loadLauncherArtwork(): Bitmap? {
+        val drawable = ContextCompat.getDrawable(this, R.mipmap.ic_launcher)
+            ?: return BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
+        val size = 256
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        drawable.setBounds(0, 0, size, size)
+        drawable.draw(canvas)
+        return bitmap
     }
 
     private fun loadLogoAsync(urlString: String) {
@@ -475,16 +488,24 @@ class MediaPlaybackService : Service() {
         mediaSession.isActive = true
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildContentPendingIntent(): PendingIntent {
         val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            action = ACTION_OPEN_PLAYER
+            putExtra(EXTRA_OPEN_PLAYER, true)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val contentPendingIntent = PendingIntent.getActivity(
+        return PendingIntent.getActivity(
             this,
             REQ_CONTENT,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+    }
+
+    private fun buildNotification(): Notification {
+        val contentPendingIntent = buildContentPendingIntent()
 
         val prevAction = NotificationCompat.Action(
             R.drawable.ic_media_prev,

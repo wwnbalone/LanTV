@@ -10,6 +10,7 @@ import '../../core/network/app_update_service.dart';
 import '../../core/regions/region_registry.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_brand_logo.dart';
 import '../widgets/update_check_dialog.dart';
 
 /// Restrained Material 3 Tonal settings screen supporting Dark & Light themes.
@@ -433,7 +434,7 @@ class SettingsScreen extends StatelessWidget {
                     final v = app.appVersion;
                     final abi = v.primaryAbi;
                     return ListTile(
-                      leading: Icon(Icons.live_tv_rounded, color: c.primary),
+                      leading: const AppBrandLogo(size: 38, borderRadius: 10),
                       title: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

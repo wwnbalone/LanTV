@@ -8,6 +8,7 @@ import '../../core/platform/platform_bridge.dart';
 import '../../core/player/iptv_playback_controller.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_brand_logo.dart';
 import '../widgets/desktop_workbench_shell.dart';
 import '../widgets/phone_live_shell.dart';
 import '../widgets/quality_badge.dart';
@@ -19,7 +20,7 @@ import 'subscriptions_screen.dart';
 /// Adaptive root shell that dispatches to three dedicated platform experiences:
 /// - Android TV (`app.isTvMode`) -> `TvLeanbackShell` (my-tv-0 / mytv-android)
 /// - Windows / wide desktop (`width >= 760px`) or large tablet (`shortestSide >= 700px`) -> `DesktopWorkbenchShell` (IPTVnator / open-tv)
-/// - Phone / compact tablet -> `PhoneLiveShell` (Simple Live / M3UAndroid)
+/// - Phone / compact tablet -> `PhoneLiveShell` (unified Live player + 2-tab shell)
 class HomePlayerScreen extends StatefulWidget {
   const HomePlayerScreen({super.key});
 
@@ -31,6 +32,24 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
   IptvPlaybackController? _attachedPlayback;
   bool _showBufferingPill = false;
   Timer? _bufferDelayTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    PlatformBridge.openPlayerSignal.addListener(_onOpenPlayerRequested);
+  }
+
+  void _onOpenPlayerRequested() {
+    if (!mounted || !PlatformBridge.hasPendingOpenPlayer) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    final app = context.read<AppController>();
+    final size = MediaQuery.sizeOf(context);
+    if ((app.initialized && app.allChannels.isEmpty) ||
+        app.isTvMode ||
+        _useDesktopWorkbench(size)) {
+      PlatformBridge.consumeOpenPlayerRequest();
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -48,6 +67,7 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
 
   @override
   void dispose() {
+    PlatformBridge.openPlayerSignal.removeListener(_onOpenPlayerRequested);
     _attachedPlayback?.removeListener(_onPlaybackChanged);
     _bufferDelayTimer?.cancel();
     super.dispose();
@@ -311,19 +331,7 @@ class _WelcomeEmptyScreen extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        color: c.primaryContainer,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Icon(
-                        Icons.live_tv_rounded,
-                        size: 28,
-                        color: c.onPrimaryContainer,
-                      ),
-                    ),
+                    const AppBrandLogo(size: 64, borderRadius: 18),
                     const SizedBox(height: 18),
                     Text(
                       'LanTV',

@@ -19,8 +19,24 @@ class PlatformBridge {
   static bool _notificationPermissionRequested = false;
 
   static final ValueNotifier<bool> isInPipMode = ValueNotifier<bool>(false);
+  static final ValueNotifier<int> _openPlayerSignal = ValueNotifier<int>(0);
+  static bool _pendingOpenPlayer = false;
   static void Function(String action)? _onMediaAction;
   static VoidCallback? _onPipDismissed;
+
+  static ValueListenable<int> get openPlayerSignal => _openPlayerSignal;
+  static bool get hasPendingOpenPlayer => _pendingOpenPlayer;
+
+  static void requestOpenPlayer() {
+    _pendingOpenPlayer = true;
+    _openPlayerSignal.value++;
+  }
+
+  static bool consumeOpenPlayerRequest() {
+    if (!_pendingOpenPlayer) return false;
+    _pendingOpenPlayer = false;
+    return true;
+  }
 
   @visibleForTesting
   static void resetCache() {
@@ -28,6 +44,8 @@ class PlatformBridge {
     _cachedPipSupported = null;
     _cachedAppVersion = null;
     _notificationPermissionRequested = false;
+    _pendingOpenPlayer = false;
+    _openPlayerSignal.value = 0;
     isInPipMode.value = false;
   }
 
@@ -57,8 +75,26 @@ class PlatformBridge {
             }
           }
           break;
+        case 'onOpenPlayerRequested':
+          requestOpenPlayer();
+          break;
       }
     });
+  }
+
+  /// Checks and consumes any pending native Android notification tap that
+  /// launched the activity before Flutter finished attaching.
+  static Future<bool> consumeNativePendingOpenPlayer() async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    ensureCallHandlerInitialized();
+    try {
+      final pending = await _channel.invokeMethod<bool>(
+        'consumePendingOpenPlayerRequest',
+      );
+      return pending ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Sets callbacks for native Android media notification & PiP actions.
