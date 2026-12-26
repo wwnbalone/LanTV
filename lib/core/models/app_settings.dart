@@ -59,6 +59,7 @@ class AppSettings {
     this.themeModePref = AppThemeModePref.dark,
     this.colorSeed = AppColorSeed.m3Baseline,
     this.showTvClock = true,
+    this.autoPipOnBackground = true,
   });
 
   final HwdecMode hwdecMode;
@@ -78,6 +79,7 @@ class AppSettings {
   final AppThemeModePref themeModePref;
   final AppColorSeed colorSeed;
   final bool showTvClock;
+  final bool autoPipOnBackground;
 
   AppSettings copyWith({
     HwdecMode? hwdecMode,
@@ -98,6 +100,7 @@ class AppSettings {
     AppThemeModePref? themeModePref,
     AppColorSeed? colorSeed,
     bool? showTvClock,
+    bool? autoPipOnBackground,
   }) {
     return AppSettings(
       hwdecMode: hwdecMode ?? this.hwdecMode,
@@ -118,6 +121,7 @@ class AppSettings {
       themeModePref: themeModePref ?? this.themeModePref,
       colorSeed: colorSeed ?? this.colorSeed,
       showTvClock: showTvClock ?? this.showTvClock,
+      autoPipOnBackground: autoPipOnBackground ?? this.autoPipOnBackground,
     );
   }
 
@@ -139,6 +143,7 @@ class AppSettings {
         'themeModePref': themeModePref.name,
         'colorSeed': colorSeed.name,
         'showTvClock': showTvClock,
+        'autoPipOnBackground': autoPipOnBackground,
       };
 
   factory AppSettings.fromMap(Map<String, dynamic> map) {
@@ -166,6 +171,7 @@ class AppSettings {
       themeModePref: AppThemeModePref.fromName(map['themeModePref'] as String?),
       colorSeed: AppColorSeed.fromName(map['colorSeed'] as String?),
       showTvClock: (map['showTvClock'] as bool?) ?? true,
+      autoPipOnBackground: (map['autoPipOnBackground'] as bool?) ?? true,
     );
   }
 

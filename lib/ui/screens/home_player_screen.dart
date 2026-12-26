@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/platform/platform_bridge.dart';
 import '../../core/player/iptv_playback_controller.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
@@ -180,37 +181,62 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
 
     final video = _buildVideoContent(app);
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (app.isTvMode) {
-          return TvLeanbackShell(
-            app: app,
-            videoView: video,
-            showBufferingPill: _showBufferingPill,
-            onOpenSubscriptions: () =>
-                _openSubscriptions(context, asDialog: true),
-            onOpenSettings: () => _openSettings(context, asDialog: true),
-          );
-        }
+    return ValueListenableBuilder<bool>(
+      valueListenable: PlatformBridge.isInPipMode,
+      builder: (context, isInPip, _) {
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            if (isInPip && (app.isTvMode || _useDesktopWorkbench(constraints.biggest))) {
+              return Scaffold(
+                backgroundColor: Colors.black,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    video,
+                    if (_showBufferingPill)
+                      const Center(
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: Colors.white,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            }
 
-        if (_useDesktopWorkbench(constraints.biggest)) {
-          return DesktopWorkbenchShell(
-            app: app,
-            videoView: video,
-            showBufferingPill: _showBufferingPill,
-            onOpenSubscriptions: () =>
-                _openSubscriptions(context, asDialog: true),
-            onOpenSettings: () => _openSettings(context, asDialog: true),
-          );
-        }
+            if (app.isTvMode) {
+              return TvLeanbackShell(
+                app: app,
+                videoView: video,
+                showBufferingPill: _showBufferingPill,
+                onOpenSubscriptions: () =>
+                    _openSubscriptions(context, asDialog: true),
+                onOpenSettings: () => _openSettings(context, asDialog: true),
+              );
+            }
 
-        return PhoneLiveShell(
-          app: app,
-          videoView: video,
-          showBufferingPill: _showBufferingPill,
-          onOpenSubscriptions: () =>
-              _openSubscriptions(context, asDialog: false),
-          onOpenSettings: () => _openSettings(context, asDialog: false),
+            if (_useDesktopWorkbench(constraints.biggest)) {
+              return DesktopWorkbenchShell(
+                app: app,
+                videoView: video,
+                showBufferingPill: _showBufferingPill,
+                onOpenSubscriptions: () =>
+                    _openSubscriptions(context, asDialog: true),
+                onOpenSettings: () => _openSettings(context, asDialog: true),
+              );
+            }
+
+            return PhoneLiveShell(
+              app: app,
+              videoView: video,
+              showBufferingPill: _showBufferingPill,
+              isInPipMode: isInPip,
+              onOpenSubscriptions: () =>
+                  _openSubscriptions(context, asDialog: false),
+              onOpenSettings: () => _openSettings(context, asDialog: false),
+            );
+          },
         );
       },
     );

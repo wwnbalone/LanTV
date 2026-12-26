@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -17,7 +19,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
       : _player = Player(
           configuration: const PlayerConfiguration(
             title: 'LanTV',
-            bufferSize: 16 * 1024 * 1024,
+            bufferSize: 32 * 1024 * 1024,
             libass: false,
           ),
         ) {
@@ -32,6 +34,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
 
   final Player _player;
   late final VideoController _videoController;
+  final GlobalKey _videoWidgetKey = GlobalKey();
   final StreamController<EngineState> _controller =
       StreamController<EngineState>.broadcast();
   final List<StreamSubscription<dynamic>> _subs = [];
@@ -194,20 +197,36 @@ class MediaKitPlayerEngine implements PlayerEngine {
     AppSettings settings, {
     PlaybackMode mode = PlaybackMode.live,
   }) async {
+    // Wait for VideoController platform initialization (e.g. AndroidVideoController.create)
+    // so it cannot overwrite our mpv properties afterwards.
+    try {
+      await _videoController.platform.future;
+    } catch (_) {}
+
     final sig =
         '${mode.name}|${settings.hwdecMode.name}|${settings.deinterlaceMode.name}|${settings.cacheProfile.name}|${settings.autoReconnect}';
     if (sig != _appliedSettingsSig) {
       await _setMpvProperty('hwdec', settings.hwdecMode.mpvValue);
       await _setMpvProperty('deinterlace', settings.deinterlaceMode.name);
       await _setMpvProperty('cache', 'yes');
+      // 4K HEVC HDR/SDR MPEG-TS streams can have 5-11MB GOP/SPS intervals;
+      // FFmpeg stops probing immediately once stream parameters are found,
+      // so raising limits preserves fast 1080P zapping while preventing 4K black screens.
+      await _setMpvProperty('demuxer-lavf-probesize', '20000000');
+      await _setMpvProperty('demuxer-lavf-analyzeduration', '5');
+
+      if (!kIsWeb && Platform.isAndroid) {
+        // Avoid OpenGL ES compute-shader stalls on HDR10/HLG streams and
+        // direct-rendering buffer mismatches with Android MediaCodec/EGL.
+        await _setMpvProperty('hdr-compute-peak', 'no');
+        await _setMpvProperty('vd-lavc-dr', 'no');
+      }
 
       if (mode == PlaybackMode.catchup) {
         await _setMpvProperty('demuxer-max-bytes', '32MiB');
         await _setMpvProperty('demuxer-max-back-bytes', '8MiB');
         await _setMpvProperty('cache-secs', '20');
         await _setMpvProperty('network-timeout', '15');
-        await _setMpvProperty('demuxer-lavf-probesize', '2000000');
-        await _setMpvProperty('demuxer-lavf-analyzeduration', '2');
       } else {
         await _setMpvProperty(
           'demuxer-max-bytes',
@@ -222,14 +241,6 @@ class MediaKitPlayerEngine implements PlayerEngine {
           settings.cacheProfile.cacheSecs.toString(),
         );
         await _setMpvProperty('network-timeout', '10');
-        // Fast MPEG-TS live probe tuning for instant LAN channel zapping
-        if (settings.cacheProfile == PlayerCacheProfile.stable) {
-          await _setMpvProperty('demuxer-lavf-probesize', '2000000');
-          await _setMpvProperty('demuxer-lavf-analyzeduration', '2');
-        } else {
-          await _setMpvProperty('demuxer-lavf-probesize', '1000000');
-          await _setMpvProperty('demuxer-lavf-analyzeduration', '1.2');
-        }
       }
 
       if (settings.autoReconnect) {
@@ -380,11 +391,14 @@ class MediaKitPlayerEngine implements PlayerEngine {
     return ColoredBox(
       color: Colors.black,
       child: Video(
+        key: _videoWidgetKey,
         controller: _videoController,
         controls: NoVideoControls,
         fit: fit,
         aspectRatio: aspectRatio,
         fill: Colors.black,
+        pauseUponEnteringBackgroundMode: false,
+        resumeUponEnteringForegroundMode: false,
       ),
     );
   }

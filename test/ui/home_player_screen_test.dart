@@ -8,6 +8,7 @@ import 'package:lan_iptv_player/core/models/channel.dart';
 import 'package:lan_iptv_player/core/models/playback_state.dart';
 import 'package:lan_iptv_player/core/models/relay_config.dart';
 import 'package:lan_iptv_player/core/models/subscription.dart';
+import 'package:lan_iptv_player/core/platform/platform_bridge.dart';
 import 'package:lan_iptv_player/core/player/iptv_playback_controller.dart';
 import 'package:lan_iptv_player/core/player/player_engine.dart';
 import 'package:lan_iptv_player/data/db/app_database.dart';
@@ -719,5 +720,114 @@ void main() {
 
     await appController.activateSubscription(subId);
     expect(appController.playback.currentChannel, isNull);
+  });
+
+  testWidgets(
+      'landscape persistent top-right clock stays visible after controls auto-hide and hides with drawer',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      appController.dispose();
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('BRTV 北京卫视 4K').first);
+    await tester.pumpAndSettle();
+
+    // Enter landscape fullscreen
+    await tester.tap(find.byIcon(Icons.fullscreen_rounded));
+    await tester.pump();
+    tester.view.physicalSize = const Size(840, 420);
+    await tester.pumpAndSettle();
+
+    expect(find.text('选台'), findsOneWidget);
+    expect(find.byKey(const Key('landscape_persistent_clock')), findsOneWidget);
+
+    // Wait for controls to auto-hide; clock must remain visible
+    await tester.pump(const Duration(milliseconds: 3600));
+    await tester.pumpAndSettle();
+    expect(find.text('选台'), findsNothing);
+    expect(find.byKey(const Key('landscape_persistent_clock')), findsOneWidget);
+
+    // Tap to show controls and open quick drawer -> clock hides so drawer stays clean
+    await tester.tap(find.byKey(const Key('landscape_player_tap_area')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('选台'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('landscape_persistent_clock')), findsNothing);
+  });
+
+  testWidgets(
+      'PiP mode renders pure video without overlays and restores player cleanly on exit',
+      (tester) async {
+    PlatformBridge.resetCache();
+    addTearDown(PlatformBridge.resetCache);
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      appController.dispose();
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('BRTV 北京卫视 4K').first);
+    await tester.pumpAndSettle();
+
+    // Enter landscape fullscreen
+    await tester.tap(find.byIcon(Icons.fullscreen_rounded));
+    await tester.pump();
+    tester.view.physicalSize = const Size(840, 420);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('landscape_persistent_clock')), findsOneWidget);
+
+    // Simulate entering Android PiP (landscape small window)
+    PlatformBridge.isInPipMode.value = true;
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('landscape_persistent_clock')), findsNothing);
+    expect(find.text('选台'), findsNothing);
+
+    // Simulate exiting Android PiP back to fullscreen
+    PlatformBridge.isInPipMode.value = false;
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('landscape_persistent_clock')), findsOneWidget);
+    expect(find.text('选台'), findsOneWidget);
   });
 }

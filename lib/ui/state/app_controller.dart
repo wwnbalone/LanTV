@@ -28,7 +28,13 @@ class AppController extends ChangeNotifier {
     AppVersionInfo? initialAppVersion,
   })  : _updateService = updateService ?? AppUpdateService(),
         _hasInitialAppVersion = initialAppVersion != null,
-        _appVersion = initialAppVersion ?? AppVersionInfo.fallback;
+        _appVersion = initialAppVersion ?? AppVersionInfo.fallback {
+    PlatformBridge.setMediaCallbacks(
+      onMediaAction: _handleMediaAction,
+      onPipDismissed: _handlePipDismissed,
+    );
+    playback.addListener(_syncMediaNotification);
+  }
 
   final AppDatabase db;
   final SubscriptionRepository subscriptionRepo;
@@ -71,6 +77,8 @@ class AppController extends ChangeNotifier {
   List<EpgProgram> _selectedChannelPrograms = [];
   bool _isLoadingDayEpg = false;
   int _epgProgramCount = 0;
+  String _lastMediaNotificationSig = '';
+  bool _disposed = false;
 
   bool get initialized => _initialized;
   bool get isSyncing => _isSyncing;
@@ -122,7 +130,83 @@ class AppController extends ChangeNotifier {
     return DateTime(now.year, now.month, now.day);
   }
 
+  void _handleMediaAction(String action) {
+    if (_disposed) return;
+    switch (action) {
+      case 'play':
+        unawaited(playback.engine.play());
+        break;
+      case 'pause':
+        unawaited(playback.engine.pause());
+        break;
+      case 'toggle_play_pause':
+        unawaited(playback.togglePlayPause());
+        break;
+      case 'next':
+        unawaited(playRelativeChannel(1));
+        break;
+      case 'previous':
+        unawaited(playRelativeChannel(-1));
+        break;
+      case 'stop':
+        unawaited(playback.engine.pause());
+        unawaited(PlatformBridge.stopMediaNotification());
+        break;
+    }
+  }
+
+  void _handlePipDismissed() {
+    if (_disposed) return;
+    unawaited(playback.engine.pause());
+  }
+
+  void _syncMediaNotification() {
+    if (_disposed || isTvMode) return;
+    final ch = playback.currentChannel;
+    if (ch == null || playback.isDemoPlayback) {
+      if (_lastMediaNotificationSig != 'stopped') {
+        _lastMediaNotificationSig = 'stopped';
+        unawaited(PlatformBridge.stopMediaNotification());
+      }
+      return;
+    }
+
+    final engine = playback.engineState;
+    final quality = playback.activeSource?.displayTag ?? '';
+    final epgTitle = currentProgramFor(ch)?.title ?? '';
+    final subtitle = epgTitle.isNotEmpty
+        ? epgTitle
+        : (quality.isNotEmpty ? '直播中 · $quality' : 'LanTV 局域网直播');
+    final sig =
+        '${ch.id}|${ch.name}|$subtitle|$quality|${ch.logoUrl}|${engine.isPlaying}|${engine.isBuffering}';
+    if (sig == _lastMediaNotificationSig) return;
+    _lastMediaNotificationSig = sig;
+
+    if (engine.isPlaying || engine.isBuffering) {
+      unawaited(PlatformBridge.requestNotificationPermissionIfNeeded());
+    }
+    unawaited(
+      PlatformBridge.updateMediaNotification(
+        title: ch.name,
+        subtitle: subtitle,
+        quality: quality,
+        logoUrl: ch.logoUrl,
+        isPlaying: engine.isPlaying,
+        isBuffering: engine.isBuffering,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    playback.removeListener(_syncMediaNotification);
+    PlatformBridge.setMediaCallbacks();
+    super.dispose();
+  }
+
   Future<void> initialize() async {
+    PlatformBridge.ensureCallHandlerInitialized();
     _settings = settingsRepo.load();
     playback.updateSettings(_settings);
     if (autoDetectPlatformTv) {
@@ -313,6 +397,7 @@ class AppController extends ChangeNotifier {
   Future<void> selectGuideChannel(Channel channel) async {
     _guideChannel = channel;
     await _loadSelectedChannelDayEpg(targetChannel: channel);
+    _syncMediaNotification();
     notifyListeners();
   }
 
@@ -386,6 +471,7 @@ class AppController extends ChangeNotifier {
       unawaited(PlatformBridge.setWindowTitle('LanTV · ${channel.name}'));
     }
     await _loadSelectedChannelDayEpg(targetChannel: channel);
+    _syncMediaNotification();
     notifyListeners();
   }
 

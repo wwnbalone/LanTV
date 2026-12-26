@@ -15,27 +15,27 @@ enum PlayerCacheProfile {
   }
 
   String get displayName => switch (this) {
-        PlayerCacheProfile.lowMemory => '低内存极速 (8MB / 3s)',
-        PlayerCacheProfile.balanced => '均衡 (16MB / 5s)',
-        PlayerCacheProfile.stable => '抗抖动稳定 (32MB / 8s)',
+        PlayerCacheProfile.lowMemory => '低内存极速 (16MB / 4s)',
+        PlayerCacheProfile.balanced => '均衡 (32MB / 6s)',
+        PlayerCacheProfile.stable => '抗抖动稳定 (64MB / 10s)',
       };
 
   String get demuxerMaxBytes => switch (this) {
-        PlayerCacheProfile.lowMemory => '8MiB',
-        PlayerCacheProfile.balanced => '16MiB',
-        PlayerCacheProfile.stable => '32MiB',
+        PlayerCacheProfile.lowMemory => '16MiB',
+        PlayerCacheProfile.balanced => '32MiB',
+        PlayerCacheProfile.stable => '64MiB',
       };
 
   String get demuxerMaxBackBytes => switch (this) {
-        PlayerCacheProfile.lowMemory => '1MiB',
-        PlayerCacheProfile.balanced => '2MiB',
-        PlayerCacheProfile.stable => '4MiB',
+        PlayerCacheProfile.lowMemory => '4MiB',
+        PlayerCacheProfile.balanced => '8MiB',
+        PlayerCacheProfile.stable => '16MiB',
       };
 
   int get cacheSecs => switch (this) {
-        PlayerCacheProfile.lowMemory => 3,
-        PlayerCacheProfile.balanced => 5,
-        PlayerCacheProfile.stable => 8,
+        PlayerCacheProfile.lowMemory => 4,
+        PlayerCacheProfile.balanced => 6,
+        PlayerCacheProfile.stable => 10,
       };
 }
 

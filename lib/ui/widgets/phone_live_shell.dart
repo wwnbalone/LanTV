@@ -28,6 +28,7 @@ class PhoneLiveShell extends StatefulWidget {
     required this.app,
     required this.videoView,
     required this.showBufferingPill,
+    this.isInPipMode = false,
     required this.onOpenSubscriptions,
     required this.onOpenSettings,
   });
@@ -35,6 +36,7 @@ class PhoneLiveShell extends StatefulWidget {
   final AppController app;
   final Widget videoView;
   final bool showBufferingPill;
+  final bool isInPipMode;
   final VoidCallback onOpenSubscriptions;
   final VoidCallback onOpenSettings;
 
@@ -63,6 +65,9 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   IconData _gestureHudIcon = Icons.volume_up_rounded;
   String _lastShownStatusNotice = '';
   Orientation? _lastOrientation;
+  bool _pipSupported = false;
+  String _lastPipConfigSig = '';
+  DateTime? _pipExitGuardUntil;
 
   Timer? _gestureHudTimer;
   Timer? _portraitControlsHideTimer;
@@ -74,30 +79,89 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   @override
   void initState() {
     super.initState();
-    widget.app.playback.addListener(_onPlaybackNoticeCheck);
+    widget.app.playback.addListener(_onPlaybackChanged);
     _lastShownStatusNotice = widget.app.playback.statusNotice;
-    _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+    _clockTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      final now = DateTime.now();
+      if (mounted && (now.minute != _now.minute || now.hour != _now.hour)) {
+        setState(() => _now = now);
+      }
     });
+    unawaited(_initPipSupport());
+  }
+
+  Future<void> _initPipSupport() async {
+    final supported = await PlatformBridge.isPipSupported();
+    if (!mounted) return;
+    if (_pipSupported != supported) {
+      setState(() => _pipSupported = supported);
+    }
+    _syncPipConfig();
   }
 
   @override
   void didUpdateWidget(covariant PhoneLiveShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.app.playback != widget.app.playback) {
-      oldWidget.app.playback.removeListener(_onPlaybackNoticeCheck);
-      widget.app.playback.addListener(_onPlaybackNoticeCheck);
+      oldWidget.app.playback.removeListener(_onPlaybackChanged);
+      widget.app.playback.addListener(_onPlaybackChanged);
       _lastShownStatusNotice = widget.app.playback.statusNotice;
     }
+    if (oldWidget.isInPipMode && !widget.isInPipMode) {
+      _pipExitGuardUntil = DateTime.now().add(const Duration(milliseconds: 600));
+    }
+    _syncPipConfig();
   }
 
-  void _onPlaybackNoticeCheck() {
+  void _onPlaybackChanged() {
+    _syncPipConfig();
     final notice = widget.app.playback.statusNotice;
     if (notice == _lastShownStatusNotice) return;
     _lastShownStatusNotice = notice;
     if (!mounted || notice.isEmpty) return;
     if (_viewMode != _PhoneViewMode.browse && !widget.app.playback.isDemoPlayback) {
       _showGestureHud(notice, Icons.swap_horiz_rounded);
+    }
+  }
+
+  void _syncPipConfig() {
+    if (!_pipSupported) return;
+    final app = widget.app;
+    final playback = app.playback;
+    final ch = playback.currentChannel;
+    final engine = playback.engineState;
+    final autoEnter = app.settings.autoPipOnBackground &&
+        _viewMode != _PhoneViewMode.browse &&
+        ch != null &&
+        !playback.isDemoPlayback &&
+        (engine.isPlaying || engine.isBuffering);
+    final w = engine.diagnostics.width > 0 ? engine.diagnostics.width : 16;
+    final h = engine.diagnostics.height > 0 ? engine.diagnostics.height : 9;
+    final sig = '$autoEnter|${engine.isPlaying}|$w|$h';
+    if (sig == _lastPipConfigSig) return;
+    _lastPipConfigSig = sig;
+    unawaited(
+      PlatformBridge.setPipConfig(
+        autoEnter: autoEnter,
+        isPlaying: engine.isPlaying,
+        aspectWidth: w,
+        aspectHeight: h,
+      ),
+    );
+  }
+
+  Future<void> _enterPipManually() async {
+    final playback = widget.app.playback;
+    final engine = playback.engineState;
+    final w = engine.diagnostics.width > 0 ? engine.diagnostics.width : 16;
+    final h = engine.diagnostics.height > 0 ? engine.diagnostics.height : 9;
+    final entered = await PlatformBridge.enterPictureInPicture(
+      isPlaying: engine.isPlaying,
+      aspectWidth: w,
+      aspectHeight: h,
+    );
+    if (!entered && mounted) {
+      _showGestureHud('当前设备不支持小窗播放', Icons.picture_in_picture_alt_rounded);
     }
   }
 
@@ -108,6 +172,13 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     final prev = _lastOrientation;
     _lastOrientation = orientation;
     if (prev == null || prev == orientation) return;
+
+    // Ignore orientation flips caused by entering or exiting PiP window.
+    if (widget.isInPipMode ||
+        (_pipExitGuardUntil != null &&
+            DateTime.now().isBefore(_pipExitGuardUntil!))) {
+      return;
+    }
 
     if (prev == Orientation.portrait &&
         orientation == Orientation.landscape &&
@@ -142,7 +213,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
 
   @override
   void dispose() {
-    widget.app.playback.removeListener(_onPlaybackNoticeCheck);
+    widget.app.playback.removeListener(_onPlaybackChanged);
     _gestureHudTimer?.cancel();
     _portraitControlsHideTimer?.cancel();
     _controlsHideTimer?.cancel();
@@ -177,6 +248,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     });
     _schedulePortraitControlsHide();
     _scrollPortraitToActive();
+    _syncPipConfig();
   }
 
   void _returnToBrowse() {
@@ -194,6 +266,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       unawaited(PlatformBridge.setFullscreen(false));
     }
     unawaited(SystemChrome.setPreferredOrientations(const []));
+    _syncPipConfig();
   }
 
   void _enterLandscape({bool manualLock = true}) {
@@ -365,6 +438,25 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.isInPipMode) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            widget.videoView,
+            if (widget.showBufferingPill)
+              const Center(
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: Colors.white,
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
     final child = switch (_viewMode) {
       _PhoneViewMode.landscapeFullscreen => _buildLandscapeFullscreen(context),
       _PhoneViewMode.portraitPlayer => _buildPortraitPlayer(context),
@@ -1099,17 +1191,39 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                                           ),
                                           onPressed: _returnToBrowse,
                                         ),
-                                        IconButton(
-                                          style: IconButton.styleFrom(
-                                            backgroundColor: Colors.black45,
-                                          ),
-                                          icon: const Icon(
-                                            Icons.fullscreen_rounded,
-                                            color: Colors.white,
-                                            size: 22,
-                                          ),
-                                          onPressed: () =>
-                                              _enterLandscape(manualLock: true),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (_pipSupported &&
+                                                !playback.isDemoPlayback)
+                                              IconButton(
+                                                tooltip: '小窗播放',
+                                                style: IconButton.styleFrom(
+                                                  backgroundColor:
+                                                      Colors.black45,
+                                                ),
+                                                icon: const Icon(
+                                                  Icons
+                                                      .picture_in_picture_alt_rounded,
+                                                  color: Colors.white,
+                                                  size: 20,
+                                                ),
+                                                onPressed: _enterPipManually,
+                                              ),
+                                            IconButton(
+                                              style: IconButton.styleFrom(
+                                                backgroundColor: Colors.black45,
+                                              ),
+                                              icon: const Icon(
+                                                Icons.fullscreen_rounded,
+                                                color: Colors.white,
+                                                size: 22,
+                                              ),
+                                              onPressed: () => _enterLandscape(
+                                                manualLock: true,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
@@ -1547,14 +1661,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                             ),
                           ),
                           if (app.settings.showTvClock)
-                            Text(
-                              _clockLabel(),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
+                            const SizedBox(width: 68),
                         ],
                       ),
                     ),
@@ -1642,6 +1749,15 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                             child: const Text('选台'),
                           ),
                           const SizedBox(width: 4),
+                          if (_pipSupported && !playback.isDemoPlayback)
+                            IconButton(
+                              tooltip: '小窗播放',
+                              icon: const Icon(
+                                Icons.picture_in_picture_alt_rounded,
+                                color: Colors.white,
+                              ),
+                              onPressed: _enterPipManually,
+                            ),
                           IconButton(
                             tooltip: '退出全屏',
                             icon: const Icon(
@@ -1656,6 +1772,51 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                   ),
                 ),
               ],
+
+              // Persistent top-right clock during landscape playback
+              if (app.settings.showTvClock &&
+                  !widget.isInPipMode &&
+                  !_landscapeDrawerOpen &&
+                  !_landscapeQualityOpen)
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: SafeArea(
+                      left: false,
+                      bottom: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(0, 14, 18, 0),
+                        child: Container(
+                          key: const Key('landscape_persistent_clock'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.34),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            _clockLabel(),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                              shadows: [
+                                Shadow(
+                                  color: Colors.black87,
+                                  blurRadius: 6,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
 
               // Right-side quick channel slide-over
               if (_landscapeDrawerOpen)

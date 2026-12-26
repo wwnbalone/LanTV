@@ -162,12 +162,23 @@ class SettingsScreen extends StatelessWidget {
                 SwitchListTile(
                   title: const Text('TV / 全屏右上角显示实时时钟'),
                   subtitle: Text(
-                    '在 Android TV 大屏与手机横屏全屏播放时显示 HH:mm',
+                    '在 Android TV 大屏与手机横屏播放时常驻显示 HH:mm',
                     style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
                   ),
                   value: s.showTvClock,
                   onChanged: (v) =>
                       app.updateSettings(s.copyWith(showTvClock: v)),
+                ),
+                const Divider(),
+                SwitchListTile(
+                  title: const Text('退到后台自动开启小窗播放 (PiP)'),
+                  subtitle: Text(
+                    '手机播放时切换应用或返回桌面，自动以悬浮小窗继续播放',
+                    style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
+                  ),
+                  value: s.autoPipOnBackground,
+                  onChanged: (v) =>
+                      app.updateSettings(s.copyWith(autoPipOnBackground: v)),
                 ),
                 const Divider(),
                 SwitchListTile(

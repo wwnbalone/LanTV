@@ -91,6 +91,7 @@ void main() {
         settings: const AppSettings(
           hwdecMode: HwdecMode.auto,
           cacheProfile: PlayerCacheProfile.balanced,
+          autoPipOnBackground: false,
         ),
         subscriptions: const [
           Subscription(
@@ -112,6 +113,8 @@ void main() {
       expect(restored.version, 1);
       expect(restored.settings.hwdecMode, HwdecMode.auto);
       expect(restored.settings.cacheProfile, PlayerCacheProfile.balanced);
+      expect(restored.settings.autoPipOnBackground, isFalse);
+      expect(AppSettings.fromMap(const {}).autoPipOnBackground, isTrue);
       expect(restored.subscriptions.single.relayConfig.r2hToken, 'tok');
       expect(restored.favoritesBySubscriptionName['北京联通主力'], ['id:CCTV1|CCTV-1']);
     });
