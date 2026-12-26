@@ -9,8 +9,8 @@ class AppVersionInfo {
   /// Fallback version kept aligned with `pubspec.yaml` for web, tests, or
   /// environments where the native platform channel is unavailable.
   static const AppVersionInfo fallback = AppVersionInfo(
-    version: '1.3.0',
-    buildNumber: '5',
+    version: '1.4.0',
+    buildNumber: '6',
   );
 
   final String version;
