@@ -367,11 +367,7 @@ class M3uParser {
       if (ch.sources.length <= 1) continue;
       if (!ch.sources.any((s) => s.qualityTag.isNotEmpty)) continue;
       final sorted = List<ChannelSource>.from(ch.sources)
-        ..sort((a, b) {
-          final q = b.qualityRank.compareTo(a.qualityRank);
-          if (q != 0) return q;
-          return b.score.compareTo(a.score);
-        });
+        ..sort(ChannelSource.comparePriority);
       channels[i] = ch.copyWith(sources: List<ChannelSource>.unmodifiable(sorted));
     }
   }

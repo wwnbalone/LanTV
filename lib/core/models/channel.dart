@@ -12,6 +12,7 @@ class ChannelSource {
     this.score = 0,
     this.latencyMs = -1,
     this.catchupSource = '',
+    this.isOfficial = false,
   });
 
   final String url;
@@ -23,6 +24,18 @@ class ChannelSource {
   final int score;
   final int latencyMs;
   final String catchupSource;
+  final bool isOfficial;
+
+  /// Priority comparator preferring non-official (local multicast) lines over
+  /// official backup lines, then higher [qualityRank], then higher [score].
+  static int comparePriority(ChannelSource a, ChannelSource b) {
+    if (a.isOfficial != b.isOfficial) {
+      return a.isOfficial ? 1 : -1;
+    }
+    final q = b.qualityRank.compareTo(a.qualityRank);
+    if (q != 0) return q;
+    return b.score.compareTo(a.score);
+  }
 
   /// Short display badge prioritizing structured [qualityTag] over [label].
   String get displayTag => qualityTag.trim().isNotEmpty ? qualityTag.trim() : label;
@@ -55,8 +68,12 @@ class ChannelSource {
       }
     }
 
+    final isOfficialLike =
+        isOfficial || tag.contains('官方') || combined.contains('备线');
     int base;
-    if (h >= 4320) {
+    if (isOfficialLike && h <= 1080) {
+      base = 350;
+    } else if (h >= 4320) {
       base = 800;
     } else if (h >= 2160) {
       base = 600;
@@ -79,7 +96,7 @@ class ChannelSource {
     }
 
     final isInterlaced = tag.endsWith('I') || RegExp(r'\b\d{3,4}I\b').hasMatch(tag);
-    final scanBonus = isInterlaced ? 0 : 10;
+    final scanBonus = (isInterlaced || (isOfficialLike && h <= 1080)) ? 0 : 10;
 
     final upperRange = range.trim().toUpperCase();
     final hasHdr = upperRange.contains('HDR') || tag.contains('HDR');
@@ -99,6 +116,7 @@ class ChannelSource {
         if (score > 0) 'score': score,
         if (latencyMs >= 0) 'latencyMs': latencyMs,
         if (catchupSource.isNotEmpty) 'catchupSource': catchupSource,
+        if (isOfficial) 'official': true,
       };
 
   factory ChannelSource.fromMap(Map<String, dynamic> map) {
@@ -119,6 +137,7 @@ class ChannelSource {
       score: (map['score'] as num?)?.toInt() ?? 0,
       latencyMs: (map['latencyMs'] as num?)?.toInt() ?? -1,
       catchupSource: (map['catchupSource'] as String?) ?? '',
+      isOfficial: (map['official'] as bool?) ?? false,
     );
   }
 
@@ -133,7 +152,8 @@ class ChannelSource {
         other.range == range &&
         other.score == score &&
         other.latencyMs == latencyMs &&
-        other.catchupSource == catchupSource;
+        other.catchupSource == catchupSource &&
+        other.isOfficial == isOfficial;
   }
 
   @override
@@ -146,6 +166,7 @@ class ChannelSource {
         score,
         latencyMs,
         catchupSource,
+        isOfficial,
       );
 }
 
@@ -200,11 +221,7 @@ class Channel {
   String get bestQualityBadge {
     if (sources.isEmpty) return '';
     final sorted = List<ChannelSource>.from(sources)
-      ..sort((a, b) {
-        final q = b.qualityRank.compareTo(a.qualityRank);
-        if (q != 0) return q;
-        return b.score.compareTo(a.score);
-      });
+      ..sort(ChannelSource.comparePriority);
     final best = sorted.first;
     if (best.qualityTag.trim().isNotEmpty) return best.qualityTag.trim();
     final upper = '$name ${best.label}'.toUpperCase();

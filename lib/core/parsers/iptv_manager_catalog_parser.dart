@@ -80,6 +80,7 @@ class IptvManagerCatalogParser {
           score: score,
           latencyMs: latency,
           catchupSource: vCatchupSource,
+          isOfficial: (rawV['official'] as bool?) ?? false,
         );
         parsedSources.add(source);
         flatVariants.add(
@@ -100,11 +101,7 @@ class IptvManagerCatalogParser {
 
       if (mergeQualityVariants) {
         final sorted = List<ChannelSource>.from(parsedSources)
-          ..sort((a, b) {
-            final q = b.qualityRank.compareTo(a.qualityRank);
-            if (q != 0) return q;
-            return b.score.compareTo(a.score);
-          });
+          ..sort(ChannelSource.comparePriority);
         final firstCatchupSource = sorted
             .map((s) => s.catchupSource)
             .firstWhere((c) => c.isNotEmpty, orElse: () => stationCatchupSource);

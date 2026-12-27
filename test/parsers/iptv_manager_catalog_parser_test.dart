@@ -195,5 +195,74 @@ void main() {
       expect(btv.sources[0].catchupSource, contains('/catchup/aaa.m3u8'));
       expect(btv.sources[1].catchupSource, contains('/catchup/bbb.m3u8'));
     });
+
+    test('ranks local 1080i ahead of official backup and preserves standalone official label', () {
+      final json = <String, dynamic>{
+        'service': 'iptv-manager',
+        'version': 2,
+        'mode': 'lan-only',
+        'stations': [
+          {
+            'key': 'st-cctv1',
+            'station': 'CCTV-1综合',
+            'group': '央视',
+            'channelNumber': 1,
+            'variants': [
+              {
+                'id': 'off-cctv1',
+                'display': 'CCTV-1综合 · 官方备线',
+                'quality': '官方高清',
+                'height': 1080,
+                'scan': 'p',
+                'range': '',
+                'score': 85,
+                'official': true,
+                'url': 'http://192.168.2.1:5000/official/proxy/cctv1.m3u8',
+              },
+              {
+                'id': 'loc-cctv1',
+                'display': 'CCTV-1综合 · 1080i',
+                'quality': '1080i',
+                'height': 1080,
+                'scan': 'i',
+                'range': '',
+                'score': 90,
+                'url': 'http://192.168.2.1:5000/live/loc-cctv1.ts',
+              },
+            ],
+          },
+          {
+            'key': 'st-gdws',
+            'station': '广东卫视',
+            'group': '卫视',
+            'channelNumber': 2,
+            'variants': [
+              {
+                'id': 'off-gdtv-43',
+                'display': '广东卫视 · 官方高清',
+                'quality': '官方高清',
+                'height': 1080,
+                'scan': 'p',
+                'range': '',
+                'score': 85,
+                'official': true,
+                'url': 'http://192.168.2.1:5000/official/proxy/gdtv-43.m3u8',
+              },
+            ],
+          },
+        ],
+      };
+
+      final parsed = IptvManagerCatalogParser.parse(json, mergeQualityVariants: true);
+      final cctv1 = parsed.channels[0];
+      expect(cctv1.sources.first.url, contains('/live/loc-cctv1.ts'));
+      expect(cctv1.sources.first.isOfficial, isFalse);
+      expect(cctv1.sources.last.isOfficial, isTrue);
+      expect(cctv1.bestQualityBadge, '1080i');
+
+      final gdws = parsed.channels[1];
+      expect(gdws.sources.single.isOfficial, isTrue);
+      expect(gdws.bestQualityBadge, '官方高清');
+    });
   });
 }

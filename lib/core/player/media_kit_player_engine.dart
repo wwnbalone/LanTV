@@ -47,6 +47,8 @@ class MediaKitPlayerEngine implements PlayerEngine {
   Timer? _metaTimerLate;
   int _streamGeneration = 0;
   bool _isOpeningStream = false;
+  bool _inPlayerOpen = false;
+  String? _pendingOpenError;
   bool _disposed = false;
 
   @override
@@ -102,8 +104,8 @@ class MediaKitPlayerEngine implements PlayerEngine {
     // messages (mid-GOP join, hwdec fallback, audio resync) and old-stream
     // teardown logs during openStream() never trigger false auto-failovers.
     _subs.add(_player.stream.log.listen((log) {
-      if (_isOpeningStream) return;
-      if (log.level.trim() != 'error') return;
+      final level = log.level.trim();
+      if (level != 'error' && level != 'fatal') return;
       final text = log.text.trim();
       if (text.isEmpty) return;
       final prefix = log.prefix.trim();
@@ -112,6 +114,19 @@ class MediaKitPlayerEngine implements PlayerEngine {
           prefix == 'cplayer' ||
           (prefix == 'ffmpeg' && _isFatalFfmpegError(text));
       if (!isFatalPrefix) return;
+      if (_isOpeningStream) {
+        if (_inPlayerOpen) {
+          final lower = text.toLowerCase();
+          final matchesActive = (_activeUrl.isNotEmpty && text.contains(_activeUrl)) ||
+              lower.contains('failed to open') ||
+              lower.contains('http error') ||
+              lower.contains('server returned');
+          if (matchesActive) {
+            _pendingOpenError = text;
+          }
+        }
+        return;
+      }
       _emit(
         _state.copyWith(
           errorMessage: text,
@@ -240,7 +255,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
           'cache-secs',
           settings.cacheProfile.cacheSecs.toString(),
         );
-        await _setMpvProperty('network-timeout', '10');
+        await _setMpvProperty('network-timeout', '15');
       }
 
       if (settings.autoReconnect) {
@@ -284,6 +299,8 @@ class MediaKitPlayerEngine implements PlayerEngine {
   }) async {
     final gen = ++_streamGeneration;
     _isOpeningStream = true;
+    _inPlayerOpen = false;
+    _pendingOpenError = null;
     _activeUrl = url;
     _metaTimerFast?.cancel();
     _metaTimerLate?.cancel();
@@ -299,6 +316,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
     try {
       await applySettings(settings, mode: mode);
       if (gen != _streamGeneration || _disposed) return;
+      _inPlayerOpen = true;
       await _player.open(
         Media(
           url,
@@ -311,6 +329,35 @@ class MediaKitPlayerEngine implements PlayerEngine {
     } finally {
       if (gen == _streamGeneration) {
         _isOpeningStream = false;
+        _inPlayerOpen = false;
+        final pending = _pendingOpenError;
+        _pendingOpenError = null;
+        if (pending != null) {
+          Future<void>.microtask(() {
+            if (_disposed ||
+                gen != _streamGeneration ||
+                _activeUrl != url ||
+                _state.errorMessage.isNotEmpty) {
+              return;
+            }
+            _emit(
+              _state.copyWith(
+                errorMessage: pending,
+                diagnostics: PlaybackDiagnostics(
+                  videoCodec: _state.diagnostics.videoCodec,
+                  audioCodec: _state.diagnostics.audioCodec,
+                  width: _state.diagnostics.width,
+                  height: _state.diagnostics.height,
+                  fps: _state.diagnostics.fps,
+                  hwdecCurrent: _state.diagnostics.hwdecCurrent,
+                  bitrateKbps: _state.diagnostics.bitrateKbps,
+                  activeUrl: _activeUrl,
+                  lastError: pending,
+                ),
+              ),
+            );
+          });
+        }
       }
     }
   }
