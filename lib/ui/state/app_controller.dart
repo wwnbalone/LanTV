@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show Color;
 
 import '../../core/models/app_settings.dart';
 import '../../core/models/app_version_info.dart';
@@ -46,6 +47,7 @@ class AppController extends ChangeNotifier {
 
   AppSettings _settings = const AppSettings();
   AppVersionInfo _appVersion;
+  Color? _dynamicSeedColor;
   bool _isCheckingUpdate = false;
   AppUpdateCheckResult? _lastUpdateResult;
   Future<AppUpdateCheckResult>? _inFlightUpdateCheck;
@@ -89,6 +91,8 @@ class AppController extends ChangeNotifier {
   LanProbeResult? get activeServerStatus => _activeServerStatus;
   AppSettings get settings => _settings;
   AppVersionInfo get appVersion => _appVersion;
+  Color? get dynamicSeedColor => _dynamicSeedColor;
+  bool get supportsDynamicColor => _dynamicSeedColor != null;
   bool get isCheckingUpdate => _isCheckingUpdate;
   AppUpdateCheckResult? get lastUpdateResult => _lastUpdateResult;
   bool get isTvMode => _settings.tvModeOverride ?? _platformIsTv;
@@ -209,6 +213,9 @@ class AppController extends ChangeNotifier {
     PlatformBridge.ensureCallHandlerInitialized();
     final openedFromNotification =
         await PlatformBridge.consumeNativePendingOpenPlayer();
+    final sharedSource =
+        await PlatformBridge.consumeNativePendingSharedSource();
+    _dynamicSeedColor = await PlatformBridge.getDynamicSeedColor();
     _settings = settingsRepo.load();
     playback.updateSettings(_settings);
     if (autoDetectPlatformTv) {
@@ -220,6 +227,9 @@ class AppController extends ChangeNotifier {
     await reloadSubscriptions();
     _initialized = true;
     notifyListeners();
+    if (sharedSource != null) {
+      PlatformBridge.deliverSharedSource(sharedSource);
+    }
 
     // Auto-resume last watched channel if available. Only boot straight into
     // channel 1 automatically on Android TV leanback mode.

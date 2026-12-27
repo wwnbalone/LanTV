@@ -21,6 +21,7 @@ enum AppThemeModePref {
 
 /// Official Material Design 3 recommended seed color presets.
 enum AppColorSeed {
+  dynamicWallpaper(0xFF6750A4, '跟随壁纸'),
   m3Baseline(0xFF6750A4, 'M3 官方紫'),
   googleBlue(0xFF0B57D0, 'Google 蓝'),
   teal(0xFF006A6A, 'M3 青翠绿'),

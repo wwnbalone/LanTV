@@ -146,17 +146,24 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(),
                 _OptionRow(
                   title: 'Material 3 主题配色',
-                  subtitle: '采用官方 ColorScheme.fromSeed HCT 算法动态生成',
+                  subtitle: app.supportsDynamicColor
+                      ? '支持 Android 12+ 壁纸动态取色与官方 M3 预设'
+                      : '采用官方 ColorScheme.fromSeed HCT 算法动态生成',
                   children: [
                     for (final seed in AppColorSeed.values)
-                      _OptionPill(
-                        label: seed.label,
-                        swatch: Color(seed.seedValue),
-                        selected: s.colorSeed == seed,
-                        onTap: () => app.updateSettings(
-                          s.copyWith(colorSeed: seed),
+                      if (seed != AppColorSeed.dynamicWallpaper ||
+                          app.supportsDynamicColor ||
+                          s.colorSeed == AppColorSeed.dynamicWallpaper)
+                        _OptionPill(
+                          label: seed.label,
+                          swatch: seed == AppColorSeed.dynamicWallpaper
+                              ? (app.dynamicSeedColor ?? Color(seed.seedValue))
+                              : Color(seed.seedValue),
+                          selected: s.colorSeed == seed,
+                          onTap: () => app.updateSettings(
+                            s.copyWith(colorSeed: seed),
+                          ),
                         ),
-                      ),
                   ],
                 ),
                 const Divider(),

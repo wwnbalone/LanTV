@@ -1,14 +1,19 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/models/relay_config.dart';
 import '../../core/models/subscription.dart';
+import '../../core/network/lan_discovery_service.dart';
 import '../../core/network/lan_probe_service.dart';
+import '../../core/platform/platform_bridge.dart';
 import '../../core/regions/region_registry.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/focusable_card.dart';
 import '../widgets/quality_badge.dart';
+import '../widgets/source_editor_sheet.dart';
 
 /// Subscription & LAN gateway manager supporting both standalone route and
 /// embedded cinema hub shell.
@@ -26,18 +31,77 @@ class SubscriptionsScreen extends StatefulWidget {
 
 class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
   final LanProbeService _probe = LanProbeService();
+  late final LanDiscoveryService _discovery =
+      LanDiscoveryService(probeService: _probe);
+
+  List<String> _detectedGateways = const [];
+  bool _scanning = false;
+  String _scanMessage = '';
+  List<DiscoveredLanServer> _discovered = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadGateways());
+  }
+
+  Future<void> _loadGateways() async {
+    final info = await PlatformBridge.getLanNetworkInfo();
+    if (!mounted || info.gateways.isEmpty) return;
+    setState(() => _detectedGateways = info.gateways);
+  }
+
+  Future<void> _scanLan() async {
+    setState(() {
+      _scanning = true;
+      _scanMessage = '正在扫描当前局域网网关与 mDNS 服务...';
+    });
+    final report = await _discovery.discover();
+    if (!mounted) return;
+    setState(() {
+      _scanning = false;
+      _discovered = report.servers;
+      if (report.networkInfo.gateways.isNotEmpty) {
+        _detectedGateways = report.networkInfo.gateways;
+      }
+      _scanMessage = report.servers.isEmpty
+          ? '已扫描 ${report.scannedHostCount} 个内网地址，未发现运行中的 IPTV 服务'
+          : '发现 ${report.servers.length} 个可用服务';
+    });
+    unawaited(
+      PlatformBridge.performHaptic(
+        report.servers.isEmpty
+            ? AndroidHapticType.reject
+            : AndroidHapticType.confirm,
+      ),
+    );
+  }
+
+  Future<void> _importLocalFile() async {
+    final picked = await PlatformBridge.pickPlaylistFile();
+    if (!mounted || picked == null) return;
+    await _openEditorWithFile(initialLocalFile: picked);
+  }
 
   Future<void> _openEditor([
     Subscription? existing,
     Subscription? preset,
   ]) async {
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (_) => _SubscriptionEditorDialog(
-        existing: existing,
-        preset: preset,
-        probeService: _probe,
-      ),
+    await _openEditorWithFile(existing: existing, preset: preset);
+  }
+
+  Future<void> _openEditorWithFile({
+    Subscription? existing,
+    Subscription? preset,
+    PickedPlaylistFile? initialLocalFile,
+  }) async {
+    final saved = await showSubscriptionEditor(
+      context,
+      existing: existing,
+      preset: preset,
+      probeService: _probe,
+      discoveryService: _discovery,
+      initialLocalFile: initialLocalFile,
     );
     if (saved == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -46,8 +110,13 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     }
   }
 
-  void _quickConnectPreset(RelayType relayType, String baseUrl, String name,
-      String playlistUrl, String epgUrl) {
+  void _quickConnectPreset(
+    RelayType relayType,
+    String baseUrl,
+    String name,
+    String playlistUrl,
+    String epgUrl,
+  ) {
     _openEditor(
       null,
       Subscription(
@@ -72,6 +141,11 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     final subs = app.subscriptions;
     final active = app.activeSubscription;
     final probe = app.activeServerStatus;
+    final primaryGw = _detectedGateways.isNotEmpty
+        ? _detectedGateways.first
+        : null;
+    final iptvHost = primaryGw ?? '192.168.2.1';
+    final r2hHost = primaryGw ?? '192.168.1.1';
 
     final content = Column(
       children: [
@@ -96,40 +170,163 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 980),
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(22, 22, 22, 48),
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 48),
                 children: [
-                  Row(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '订阅与网关',
-                              style: TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w700,
-                                color: c.onSurface,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              '管理 IPTV Manager (v2/v1)、rtp2httpd 与 udpxy 订阅源',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: c.onSurfaceVar,
-                              ),
-                            ),
-                          ],
+                      Text(
+                        '订阅与网关',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                          color: c.onSurface,
                         ),
                       ),
-                      FilledButton.icon(
-                        onPressed: () => _openEditor(),
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('手动添加'),
+                      const SizedBox(height: 3),
+                      Text(
+                        '管理 IPTV Manager (v2/v1)、rtp2httpd 与 udpxy 订阅源',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: c.onSurfaceVar,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: () => _openEditor(),
+                            icon: const Icon(Icons.add_rounded, size: 18),
+                            label: const Text('手动添加'),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: _scanning ? null : _scanLan,
+                            icon: _scanning
+                                ? const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.radar_rounded, size: 18),
+                            label: Text(_scanning ? '扫描中…' : '扫描局域网'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _importLocalFile,
+                            icon: const Icon(
+                              Icons.folder_open_rounded,
+                              size: 18,
+                            ),
+                            label: const Text('导入文件'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
+
+                  if (_scanMessage.isNotEmpty || _discovered.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: c.surfaceLow,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: c.outlineVariant),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.wifi_tethering_rounded,
+                                  size: 18, color: c.primary),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _scanMessage,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          for (final srv in _discovered) ...[
+                            const SizedBox(height: 10),
+                            Material(
+                              color: c.surfaceContainer,
+                              borderRadius: BorderRadius.circular(12),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () => _quickConnectPreset(
+                                  srv.relayType,
+                                  srv.baseUrl,
+                                  srv.suggestedName,
+                                  srv.playlistUrl,
+                                  srv.epgUrl,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.dns_rounded,
+                                        color: srv.probeResult.isReady
+                                            ? c.online
+                                            : c.uhdGold,
+                                        size: 20,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              srv.suggestedName,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                                color: c.onSurface,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${srv.baseUrl} · ${srv.probeResult.latencyMs}ms · ${srv.sourceLabel}',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: c.onSurfaceVar,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Text(
+                                        '一键接入',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: c.primary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+
                   const SizedBox(height: 18),
 
                   // Active server live status card
@@ -165,12 +362,12 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                           iconColor: c.primary,
                           title: 'IPTV Manager v2（局域网版）',
                           subtitle:
-                              '192.168.2.1:5000 · 自动识别 /catalog.json 并合并多画质',
+                              '$iptvHost:5000 · 自动识别 /catalog.json 并合并多画质',
                           onTap: () => _quickConnectPreset(
                             RelayType.iptvManager,
-                            'http://192.168.2.1:5000',
+                            'http://$iptvHost:5000',
                             'IPTV Manager v2 局域网',
-                            'http://192.168.2.1:5000/playlist.m3u',
+                            'http://$iptvHost:5000/playlist.m3u',
                             '',
                           ),
                         ),
@@ -179,26 +376,27 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                           iconColor: const Color(0xFF5A9CC4),
                           title: 'IPTV Manager v1（聚合版）',
                           subtitle:
-                              '192.168.2.1:5000 · 快速订阅（?fast=1）与内置 EPG',
+                              '$iptvHost:5000 · 快速订阅（?fast=1）与内置 EPG',
                           onTap: () => _quickConnectPreset(
                             RelayType.iptvManager,
-                            'http://192.168.2.1:5000',
+                            'http://$iptvHost:5000',
                             'IPTV Manager v1 聚合源',
-                            'http://192.168.2.1:5000/playlist.m3u?fast=1',
-                            'http://192.168.2.1:5000/epg.xml',
+                            'http://$iptvHost:5000/playlist.m3u?fast=1',
+                            'http://$iptvHost:5000/epg.xml',
                           ),
                         ),
                         _QuickPresetCard(
                           icon: Icons.router_rounded,
                           iconColor: c.uhdGold,
                           title: '北京联通 rtp2httpd / udpxy',
-                          subtitle: '支持组播转单播、FCC 快速切台与多线自动容灾',
+                          subtitle:
+                              '$r2hHost:5140 · 支持组播转单播、FCC 快速切台与多线自动容灾',
                           onTap: () => _quickConnectPreset(
                             RelayType.rtp2httpd,
-                            'http://192.168.1.1:5140',
+                            'http://$r2hHost:5140',
                             '北京联通家庭 IPTV',
-                            'http://192.168.1.1:5140/playlist.m3u',
-                            'http://192.168.1.1:5140/epg.xml.gz',
+                            'http://$r2hHost:5140/playlist.m3u',
+                            'http://$r2hHost:5140/epg.xml.gz',
                           ),
                         ),
                         _QuickPresetCard(
@@ -632,377 +830,6 @@ class _SavedSubscriptionCard extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// Streamlined two-section editor:
-/// 1. Essentials: Service type pills, gateway URL with auto-probe & auto-fill, name, URL, optional EPG
-/// 2. Advanced (collapsed by default): region, catchup protocol, timezone, offset, token, UA, host rewrite
-class _SubscriptionEditorDialog extends StatefulWidget {
-  const _SubscriptionEditorDialog({
-    this.existing,
-    this.preset,
-    required this.probeService,
-  });
-
-  final Subscription? existing;
-  final Subscription? preset;
-  final LanProbeService probeService;
-
-  @override
-  State<_SubscriptionEditorDialog> createState() =>
-      _SubscriptionEditorDialogState();
-}
-
-class _SubscriptionEditorDialogState extends State<_SubscriptionEditorDialog> {
-  final _formKey = GlobalKey<FormState>();
-
-  late String _regionId;
-  late TextEditingController _nameCtrl;
-  late TextEditingController _urlCtrl;
-  late TextEditingController _epgCtrl;
-  late TextEditingController _baseUrlCtrl;
-  late TextEditingController _tokenCtrl;
-  late TextEditingController _uaCtrl;
-  late RelayType _relayType;
-  late CatchupProtocol _catchupProtocol;
-  late CatchupTimezoneMode _timezoneMode;
-  late int _seekOffsetSeconds;
-  late bool _injectTzUa;
-  late bool _forceRewriteProxyHost;
-
-  bool _testing = false;
-  String _probeText = '';
-  bool _probeOk = false;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final e = widget.existing ?? widget.preset;
-    _regionId = e?.regionId ?? 'beijing_unicom';
-    final relay = e?.relayConfig ??
-        const RelayConfig(
-          relayType: RelayType.iptvManager,
-          baseUrl: 'http://192.168.2.1:5000',
-          timezoneMode: CatchupTimezoneMode.utcPlus8,
-        );
-    _nameCtrl = TextEditingController(text: e?.name ?? 'IPTV Manager 局域网');
-    _urlCtrl = TextEditingController(
-      text: e?.url ?? 'http://192.168.2.1:5000/playlist.m3u',
-    );
-    _epgCtrl = TextEditingController(text: e?.epgUrl ?? '');
-    _baseUrlCtrl = TextEditingController(text: relay.baseUrl);
-    _tokenCtrl = TextEditingController(text: relay.r2hToken);
-    _uaCtrl = TextEditingController(text: e?.userAgent ?? '');
-    _relayType = relay.relayType;
-    _catchupProtocol = relay.catchupProtocol;
-    _timezoneMode = relay.timezoneMode;
-    _seekOffsetSeconds = relay.seekOffsetSeconds;
-    _injectTzUa = relay.injectR2hTimezoneUa;
-    _forceRewriteProxyHost = relay.forceRewriteProxyHost;
-  }
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    _urlCtrl.dispose();
-    _epgCtrl.dispose();
-    _baseUrlCtrl.dispose();
-    _tokenCtrl.dispose();
-    _uaCtrl.dispose();
-    super.dispose();
-  }
-
-  RelayConfig _buildRelay() => RelayConfig(
-        relayType: _relayType,
-        baseUrl: _baseUrlCtrl.text.trim(),
-        catchupProtocol: _catchupProtocol,
-        timezoneMode: _timezoneMode,
-        seekOffsetSeconds: _seekOffsetSeconds,
-        injectR2hTimezoneUa: _injectTzUa,
-        r2hToken: _tokenCtrl.text.trim(),
-        forceRewriteProxyHost: _forceRewriteProxyHost,
-        rewritePlaceholderHosts: const ['iptv.local', 'udpxy.local'],
-      );
-
-  Future<void> _testAndAutofill() async {
-    setState(() {
-      _testing = true;
-      _probeText = '正在探测服务网关 /health ...';
-    });
-    final res = await widget.probeService.probeRelay(_buildRelay());
-    if (!mounted) return;
-    setState(() {
-      _testing = false;
-      _probeOk = res.reachable && res.isReady;
-      _probeText = res.message;
-      if (res.detectedPlaylistUrl != null &&
-          res.detectedPlaylistUrl!.isNotEmpty) {
-        _urlCtrl.text = res.detectedPlaylistUrl!;
-      }
-      if (res.detectedEpgUrl != null) {
-        _epgCtrl.text = res.detectedEpgUrl!;
-      }
-      if (res.serverKind == 'iptv_manager_v2' ||
-          res.serverKind == 'iptv_manager_v1') {
-        _relayType = RelayType.iptvManager;
-        if (_nameCtrl.text.trim().isEmpty ||
-            _nameCtrl.text.startsWith('IPTV Manager')) {
-          _nameCtrl.text = res.serverKindLabel;
-        }
-      }
-    });
-  }
-
-  Future<void> _save({required bool syncNow}) async {
-    if (!_formKey.currentState!.validate()) return;
-    final app = context.read<AppController>();
-    setState(() => _saving = true);
-    try {
-      final sub = Subscription(
-        id: widget.existing?.id,
-        name: _nameCtrl.text.trim(),
-        url: _urlCtrl.text.trim(),
-        epgUrl: _epgCtrl.text.trim(),
-        regionId: _regionId,
-        relayConfig: _buildRelay(),
-        userAgent: _uaCtrl.text.trim(),
-        isActive: true,
-        isDemo: widget.existing?.isDemo ?? false,
-      );
-      await app.saveAndSyncSubscription(sub, activate: true, syncNow: syncNow);
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _probeOk = false;
-          _probeText = '保存/同步失败: $e';
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isIptvManager = _relayType == RelayType.iptvManager;
-
-    return AlertDialog(
-      title: Text(widget.existing == null ? '配置 IPTV 服务' : '编辑订阅与网关'),
-      content: SizedBox(
-        width: 580,
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '服务类型',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.colorsOf(context).onSurfaceVar,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: RelayType.values.map((t) {
-                    final colors = AppTheme.colorsOf(context);
-                    final selected = t == _relayType;
-                    return ChoiceChip(
-                      label: Text(t.shortLabel),
-                      selected: selected,
-                      onSelected: (_) {
-                        setState(() {
-                          _relayType = t;
-                          if (t == RelayType.iptvManager &&
-                              _baseUrlCtrl.text.contains(':5140')) {
-                            _baseUrlCtrl.text = 'http://192.168.2.1:5000';
-                            _urlCtrl.text =
-                                'http://192.168.2.1:5000/playlist.m3u';
-                          } else if (t == RelayType.rtp2httpd &&
-                              _baseUrlCtrl.text.contains(':5000')) {
-                            _baseUrlCtrl.text = 'http://192.168.1.1:5140';
-                            _urlCtrl.text =
-                                'http://192.168.1.1:5140/playlist.m3u';
-                          }
-                        });
-                      },
-                      labelStyle: TextStyle(
-                        fontSize: 12,
-                        fontWeight:
-                            selected ? FontWeight.w600 : FontWeight.w400,
-                        color: selected
-                            ? colors.onPrimaryContainer
-                            : colors.onSurfaceVar,
-                      ),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: _baseUrlCtrl,
-                        decoration: InputDecoration(
-                          labelText: '服务网关地址',
-                          hintText: isIptvManager
-                              ? 'http://192.168.2.1:5000'
-                              : 'http://192.168.1.1:5140',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.tonalIcon(
-                      onPressed: _testing ? null : _testAndAutofill,
-                      icon: const Icon(Icons.radar_rounded, size: 18),
-                      label: Text(_testing ? '探测中' : '自动探测'),
-                    ),
-                  ],
-                ),
-                if (_probeText.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Builder(
-                    builder: (ctx) {
-                      final colors = AppTheme.colorsOf(ctx);
-                      return Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _probeOk
-                              ? colors.online.withValues(alpha: 0.14)
-                              : colors.live.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          _probeText,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: _probeOk ? colors.online : colors.uhdGold,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _nameCtrl,
-                  decoration: const InputDecoration(labelText: '订阅名称'),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? '请输入订阅名称' : null,
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _urlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '播放列表地址 (M3U / TXT / catalog.json)',
-                  ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? '请输入播放列表地址' : null,
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _epgCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'XMLTV EPG 地址（可选，留空不影响播放）',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: const EdgeInsets.only(top: 6),
-                  title: Text(
-                    '高级转发选项',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.colorsOf(context).onSurfaceVar,
-                    ),
-                  ),
-                  children: [
-                    DropdownButtonFormField<String>(
-                      initialValue: _regionId,
-                      decoration: const InputDecoration(labelText: '区域运营商预设'),
-                      items: RegionRegistry.all
-                          .map(
-                            (r) => DropdownMenuItem(
-                              value: r.regionId,
-                              child: Text(r.displayName),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) setState(() => _regionId = v);
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: _tokenCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'rtp2httpd r2h-token (IPTV Manager 无需填写)',
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextFormField(
-                      controller: _uaCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '自定义 User-Agent (可选)',
-                      ),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('强行重写代理主机地址'),
-                      subtitle: const Text('将 M3U 中其他 /rtp/ /rtsp/ 主机统一改为上述网关'),
-                      value: _forceRewriteProxyHost,
-                      onChanged: (v) =>
-                          setState(() => _forceRewriteProxyHost = v),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('注入 rtp2httpd 时区 UA (TZ/UTC+8)'),
-                      value: _injectTzUa,
-                      onChanged: (v) => setState(() => _injectTzUa = v),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
-          child: const Text('取消'),
-        ),
-        TextButton(
-          onPressed: _saving ? null : () => _save(syncNow: false),
-          child: const Text('仅保存'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : () => _save(syncNow: true),
-          child: _saving
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Color(0xFF04121E),
-                  ),
-                )
-              : const Text('保存并同步'),
-        ),
-      ],
     );
   }
 }

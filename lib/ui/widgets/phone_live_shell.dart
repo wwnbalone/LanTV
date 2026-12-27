@@ -638,7 +638,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                 bottom: false,
                 child: ch != null
                     ? _buildPortraitVideoHeader(context, constraints, ch)
-                    : _buildPortraitIdleBanner(c),
+                    : _buildPortraitIdleBanner(c, constraints),
               ),
             ),
             if (ch != null) _buildPortraitChannelInfoBar(c, ch),
@@ -659,7 +659,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     final src = playback.activeSource;
     final videoHeight = math.min(
       constraints.maxWidth * 9 / 16,
-      math.max(140.0, constraints.maxHeight * 0.45),
+      math.max(180.0, constraints.maxHeight * 0.45),
     );
     final isPlaying = playback.engineState.isPlaying;
 
@@ -829,83 +829,243 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     );
   }
 
-  Widget _buildPortraitIdleBanner(AppColors c) {
+  Widget _buildPortraitIdleBanner(AppColors c, BoxConstraints constraints) {
     final app = widget.app;
     final hasRecent = app.recentChannels.isNotEmpty;
-    final target =
-        hasRecent ? app.recentChannels.first : (app.allChannels.isNotEmpty ? app.allChannels.first : null);
+    final target = hasRecent
+        ? app.recentChannels.first
+        : (app.allChannels.isNotEmpty ? app.allChannels.first : null);
+    final stageHeight = math.min(
+      constraints.maxWidth * 9 / 16,
+      math.max(180.0, constraints.maxHeight * 0.45),
+    );
+    final activeSub = app.activeSubscription;
+    final probe = app.activeServerStatus;
+    final isOnline =
+        activeSub?.isDemo == true || (probe?.reachable == true && probe?.isReady == true);
+
+    final quickPicks = <Channel>[];
+    final seenIds = <int?>{};
+    void addQuick(Channel ch) {
+      if (target != null && ch.id == target.id) return;
+      if (ch.id != null && !seenIds.add(ch.id)) return;
+      if (quickPicks.length < 3) quickPicks.add(ch);
+    }
+
+    for (final ch in app.recentChannels) {
+      addQuick(ch);
+    }
+    for (final ch in app.allChannels.where((e) => e.isFavorite)) {
+      addQuick(ch);
+    }
+    for (final ch in app.allChannels) {
+      addQuick(ch);
+    }
+
+    final targetEpg = target != null ? app.currentProgramFor(target) : null;
 
     return Container(
       key: const Key('portrait_idle_banner'),
-      height: 104,
+      height: stageHeight,
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 18),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF1A2230), Color(0xFF0A0C10)],
+      decoration: BoxDecoration(
+        color: const Color(0xFF0C0E14),
+        gradient: RadialGradient(
+          center: const Alignment(0, -0.35),
+          radius: 1.1,
+          colors: [
+            c.primary.withValues(alpha: 0.24),
+            c.tertiary.withValues(alpha: 0.08),
+            const Color(0xFF0C0E14),
+          ],
+          stops: const [0.0, 0.55, 1.0],
         ),
       ),
-      child: Row(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(
-              Icons.live_tv_rounded,
-              color: Color(0xFF9EC0E6),
-              size: 22,
-            ),
-          ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '选择一个频道开始观看',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+          // Top status strip
+          Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: activeSub?.isDemo == true
+                      ? c.uhdGold
+                      : (isOnline ? c.online : Colors.white54),
+                  shape: BoxShape.circle,
                 ),
-                SizedBox(height: 2),
-                Text(
-                  '点击下方频道列表即可播放',
-                  style: TextStyle(
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  activeSub != null
+                      ? '${activeSub.name} · ${app.allChannels.length} 台'
+                      : '${app.allChannels.length} 个频道就绪',
+                  style: const TextStyle(
                     fontSize: 11.5,
-                    color: Colors.white60,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white70,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-              ],
-            ),
+              ),
+              Material(
+                color: Colors.white.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(999),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: widget.onOpenSubscriptions,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    child: Text(
+                      '换源',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          if (target != null) ...[
-            const SizedBox(width: 8),
-            FilledButton.tonal(
-              style: FilledButton.styleFrom(
-                backgroundColor: Colors.white.withValues(alpha: 0.16),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+          const Spacer(),
+          // Center frosted hero play card
+          if (target != null)
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.14),
+                ),
               ),
-              onPressed: () => unawaited(app.playChannel(target)),
+              child: Row(
+                children: [
+                  ChannelLogo(
+                    name: target.name,
+                    logoUrl: target.logoUrl,
+                    width: 44,
+                    height: 34,
+                    borderRadius: 9,
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          hasRecent ? '继续上次观看' : '选择一个频道开始观看',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: c.primary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          target.name,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          targetEpg?.title.isNotEmpty == true
+                              ? targetEpg!.title
+                              : 'CH ${target.channelNumber.toString().padLeft(2, '0')} · ${target.groupTitle}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: Colors.white60,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    key: const Key('portrait_idle_play_button'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: c.primary,
+                      foregroundColor: c.onPrimary,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      minimumSize: const Size(0, 36),
+                    ),
+                    onPressed: () => unawaited(app.playChannel(target)),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: Text(
+                      hasRecent ? '继续播放' : '立即播放',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            const Center(
               child: Text(
-                hasRecent ? '继续上次频道' : '播放第一台',
-                style: const TextStyle(fontSize: 12.5),
+                '选择一个频道开始观看',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
               ),
             ),
-          ],
+          const Spacer(),
+          // Bottom quick channel pills
+          if (stageHeight >= 205 && quickPicks.isNotEmpty)
+            SizedBox(
+              height: 28,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: quickPicks.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                itemBuilder: (_, idx) {
+                  final ch = quickPicks[idx];
+                  return Material(
+                    color: Colors.white.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(999),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => unawaited(app.playChannel(ch)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Center(
+                          child: Text(
+                            ch.name,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );

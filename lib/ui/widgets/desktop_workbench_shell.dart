@@ -9,6 +9,7 @@ import '../../core/models/channel.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
+import 'app_brand_logo.dart';
 import 'channel_logo.dart';
 import 'command_palette_dialog.dart';
 import 'player_osd_overlay.dart';
@@ -797,15 +798,17 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  _focusNode.requestFocus();
-                  if (_isFullscreen) _showFullscreenHudTemporarily();
-                },
-                onDoubleTap: _toggleFullscreen,
-                child: widget.videoView,
-              ),
+              ch == null
+                  ? _buildDesktopIdleStage(c)
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        _focusNode.requestFocus();
+                        if (_isFullscreen) _showFullscreenHudTemporarily();
+                      },
+                      onDoubleTap: _toggleFullscreen,
+                      child: widget.videoView,
+                    ),
 
                 // Error banner (non-blocking)
                 if (errorMsg.isNotEmpty && !playback.isDemoPlayback)
@@ -1206,6 +1209,121 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
         ),
       );
     }
+
+  Widget _buildDesktopIdleStage(AppColors c) {
+    final app = widget.app;
+    final hasRecent = app.recentChannels.isNotEmpty;
+    final target = hasRecent
+        ? app.recentChannels.first
+        : (app.allChannels.isNotEmpty ? app.allChannels.first : null);
+    final activeSub = app.activeSubscription;
+
+    return Container(
+      key: const Key('desktop_idle_stage'),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0C0E14),
+        gradient: RadialGradient(
+          center: const Alignment(0, -0.2),
+          radius: 0.95,
+          colors: [
+            c.primary.withValues(alpha: 0.22),
+            c.tertiary.withValues(alpha: 0.06),
+            const Color(0xFF0C0E14),
+          ],
+          stops: const [0.0, 0.52, 1.0],
+        ),
+      ),
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(28),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Container(
+              padding: const EdgeInsets.all(28),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.12),
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const AppBrandLogo(size: 56, borderRadius: 16),
+                  const SizedBox(height: 14),
+                  if (activeSub != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${activeSub.name} · ${app.allChannels.length} 台',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Colors.white70,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    '选择一个频道开始观看',
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    '点击右侧频道列表或按下快捷键即可秒开直播',
+                    style: TextStyle(fontSize: 13, color: Colors.white60),
+                    textAlign: TextAlign.center,
+                  ),
+                  if (target != null) ...[
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      key: const Key('desktop_idle_play_button'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: c.primary,
+                        foregroundColor: c.onPrimary,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 12,
+                        ),
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                      label: Text(
+                        hasRecent
+                            ? '继续上次频道：${target.name}'
+                            : '播放第一台：${target.name}',
+                      ),
+                      onPressed: () => unawaited(_selectChannel(target)),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Ctrl+K 搜台 · ↑↓ 换台 · L 侧栏 · Q 切画质',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: Colors.white54,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _buildDockedControlBar(
     BuildContext context,

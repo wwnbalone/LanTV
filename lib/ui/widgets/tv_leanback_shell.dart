@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/channel.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
+import 'app_brand_logo.dart';
 import 'focusable_card.dart';
 import 'quality_badge.dart';
 import 'quality_switcher_sheet.dart';
@@ -411,13 +412,53 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                 ),
 
               if (ch == null && !_drawerOpen && !_showQualityOverlay)
-                const Center(
-                  child: Text(
-                    '按 OK 键打开频道列表选择频道',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                      color: Colors.white70,
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 32,
+                      vertical: 26,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.14),
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const AppBrandLogo(size: 56, borderRadius: 16),
+                        const SizedBox(height: 14),
+                        const Text(
+                          '按 OK 键打开频道列表选择频道',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        FocusableCard(
+                          autofocus: true,
+                          isSelected: true,
+                          tvInvertedFocus: true,
+                          borderRadius: 14,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 10,
+                          ),
+                          onPressed: _openDrawer,
+                          child: const Text(
+                            '打开频道列表',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF111317),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

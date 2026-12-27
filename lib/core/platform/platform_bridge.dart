@@ -5,8 +5,152 @@ import 'package:flutter/services.dart';
 
 import '../models/app_version_info.dart';
 
+/// Semantic haptic feedback types mapped to Android 11/14+ native constants.
+enum AndroidHapticType {
+  confirm,
+  reject,
+  segmentTick,
+  click,
+}
+
+/// Result of inspecting Android's `primaryClipDescription` WITHOUT reading
+/// clipboard contents (prevents Android 13+ system paste toast notifications).
+@immutable
+class ClipboardUrlHint {
+  const ClipboardUrlHint({
+    this.hasClip = false,
+    this.hasUrl = false,
+    this.isPending = false,
+    this.timestamp = 0,
+  });
+
+  final bool hasClip;
+  final bool hasUrl;
+  final bool isPending;
+  final int timestamp;
+
+  static const ClipboardUrlHint empty = ClipboardUrlHint();
+
+  factory ClipboardUrlHint.fromMap(Map<Object?, Object?> map) {
+    return ClipboardUrlHint(
+      hasClip: map['hasClip'] == true,
+      hasUrl: map['hasUrl'] == true,
+      isPending: map['isPending'] == true,
+      timestamp: (map['timestamp'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Non-location LAN IPv4 routing info read from Android `ConnectivityManager`.
+@immutable
+class LanNetworkInfo {
+  const LanNetworkInfo({
+    this.gateways = const [],
+    this.localIps = const [],
+    this.dnsServers = const [],
+    this.isWifi = false,
+  });
+
+  final List<String> gateways;
+  final List<String> localIps;
+  final List<String> dnsServers;
+  final bool isWifi;
+
+  static const LanNetworkInfo empty = LanNetworkInfo();
+
+  factory LanNetworkInfo.fromMap(Map<Object?, Object?> map) {
+    List<String> readStrings(String key) {
+      final raw = map[key];
+      if (raw is List) {
+        return raw
+            .map((e) => e?.toString().trim() ?? '')
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false);
+      }
+      return const [];
+    }
+
+    return LanNetworkInfo(
+      gateways: readStrings('gateways'),
+      localIps: readStrings('localIps'),
+      dnsServers: readStrings('dnsServers'),
+      isWifi: map['isWifi'] == true,
+    );
+  }
+}
+
+/// HTTP service discovered on the LAN via Android `NsdManager` (mDNS).
+@immutable
+class DiscoveredMdnsService {
+  const DiscoveredMdnsService({
+    required this.name,
+    required this.host,
+    required this.port,
+  });
+
+  final String name;
+  final String host;
+  final int port;
+
+  factory DiscoveredMdnsService.fromMap(Map<Object?, Object?> map) {
+    return DiscoveredMdnsService(
+      name: (map['name']?.toString() ?? 'HTTP').trim(),
+      host: (map['host']?.toString() ?? '').trim(),
+      port: (map['port'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Local playlist file copied into app-private storage via Android SAF.
+@immutable
+class PickedPlaylistFile {
+  const PickedPlaylistFile({
+    required this.path,
+    required this.name,
+    this.size = 0,
+  });
+
+  final String path;
+  final String name;
+  final int size;
+
+  factory PickedPlaylistFile.fromMap(Map<Object?, Object?> map) {
+    return PickedPlaylistFile(
+      path: (map['path']?.toString() ?? '').trim(),
+      name: (map['name']?.toString() ?? 'playlist.m3u').trim(),
+      size: (map['size'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Shared URL or copied playlist file received via Android `ACTION_SEND`/`ACTION_VIEW`.
+@immutable
+class SharedSourcePayload {
+  const SharedSourcePayload({
+    required this.kind,
+    required this.value,
+    this.name = '',
+  });
+
+  /// `'url'` or `'file'`.
+  final String kind;
+  final String value;
+  final String name;
+
+  bool get isFile => kind == 'file';
+
+  factory SharedSourcePayload.fromMap(Map<Object?, Object?> map) {
+    return SharedSourcePayload(
+      kind: (map['kind']?.toString() ?? 'url').trim(),
+      value: (map['value']?.toString() ?? '').trim(),
+      name: (map['name']?.toString() ?? '').trim(),
+    );
+  }
+}
+
 /// Lightweight platform channel bridge for window controls, Android PiP,
-/// and modern Android MediaSession foreground notifications.
+/// Android 12–16 source input helpers, dynamic wallpaper color, and
+/// modern Android MediaSession foreground notifications.
 class PlatformBridge {
   PlatformBridge._();
 
@@ -15,17 +159,24 @@ class PlatformBridge {
   static bool? _cachedIsTv;
   static bool? _cachedPipSupported;
   static AppVersionInfo? _cachedAppVersion;
+  static int? _cachedDynamicSeedColor;
+  static bool _dynamicSeedQueried = false;
   static bool _handlerInitialized = false;
   static bool _notificationPermissionRequested = false;
 
   static final ValueNotifier<bool> isInPipMode = ValueNotifier<bool>(false);
   static final ValueNotifier<int> _openPlayerSignal = ValueNotifier<int>(0);
+  static final ValueNotifier<int> _sharedSourceSignal = ValueNotifier<int>(0);
   static bool _pendingOpenPlayer = false;
+  static SharedSourcePayload? _pendingSharedSource;
   static void Function(String action)? _onMediaAction;
   static VoidCallback? _onPipDismissed;
 
   static ValueListenable<int> get openPlayerSignal => _openPlayerSignal;
   static bool get hasPendingOpenPlayer => _pendingOpenPlayer;
+
+  static ValueListenable<int> get sharedSourceSignal => _sharedSourceSignal;
+  static SharedSourcePayload? get pendingSharedSource => _pendingSharedSource;
 
   static void requestOpenPlayer() {
     _pendingOpenPlayer = true;
@@ -38,14 +189,30 @@ class PlatformBridge {
     return true;
   }
 
+  static void deliverSharedSource(SharedSourcePayload payload) {
+    if (payload.value.trim().isEmpty) return;
+    _pendingSharedSource = payload;
+    _sharedSourceSignal.value++;
+  }
+
+  static SharedSourcePayload? consumeSharedSource() {
+    final current = _pendingSharedSource;
+    _pendingSharedSource = null;
+    return current;
+  }
+
   @visibleForTesting
   static void resetCache() {
     _cachedIsTv = null;
     _cachedPipSupported = null;
     _cachedAppVersion = null;
+    _cachedDynamicSeedColor = null;
+    _dynamicSeedQueried = false;
     _notificationPermissionRequested = false;
     _pendingOpenPlayer = false;
+    _pendingSharedSource = null;
     _openPlayerSignal.value = 0;
+    _sharedSourceSignal.value = 0;
     isInPipMode.value = false;
   }
 
@@ -78,6 +245,12 @@ class PlatformBridge {
         case 'onOpenPlayerRequested':
           requestOpenPlayer();
           break;
+        case 'onSharedSourceReceived':
+          final args = call.arguments;
+          if (args is Map) {
+            deliverSharedSource(SharedSourcePayload.fromMap(args));
+          }
+          break;
       }
     });
   }
@@ -95,6 +268,118 @@ class PlatformBridge {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Checks and consumes any pending Android Share/View source payload queued
+  /// before Flutter finished attaching.
+  static Future<SharedSourcePayload?> consumeNativePendingSharedSource() async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    ensureCallHandlerInitialized();
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>(
+        'consumePendingSharedSource',
+      );
+      if (raw == null) return null;
+      final payload = SharedSourcePayload.fromMap(raw);
+      return payload.value.isEmpty ? null : payload;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reads Android 12+ Material You wallpaper accent seed color (ARGB int).
+  static Future<Color?> getDynamicSeedColor() async {
+    if (_dynamicSeedQueried) {
+      return _cachedDynamicSeedColor != null
+          ? Color(_cachedDynamicSeedColor!)
+          : null;
+    }
+    if (kIsWeb || !Platform.isAndroid) {
+      _dynamicSeedQueried = true;
+      return null;
+    }
+    try {
+      final raw = await _channel.invokeMethod<int>('getDynamicSeedColor');
+      _cachedDynamicSeedColor = raw;
+      _dynamicSeedQueried = true;
+      return raw != null ? Color(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Inspects Android `primaryClipDescription` for URL classification without
+  /// reading clipboard text or triggering the Android 13+ paste toast.
+  static Future<ClipboardUrlHint> inspectClipboardUrlHint() async {
+    if (kIsWeb || !Platform.isAndroid) return ClipboardUrlHint.empty;
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>(
+        'inspectClipboardUrlHint',
+      );
+      if (raw == null) return ClipboardUrlHint.empty;
+      return ClipboardUrlHint.fromMap(raw);
+    } catch (_) {
+      return ClipboardUrlHint.empty;
+    }
+  }
+
+  /// Queries active non-VPN Wi-Fi/Ethernet IPv4 gateways without location permission.
+  static Future<LanNetworkInfo> getLanNetworkInfo() async {
+    if (kIsWeb || !Platform.isAndroid) return LanNetworkInfo.empty;
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>(
+        'getLanNetworkInfo',
+      );
+      if (raw == null) return LanNetworkInfo.empty;
+      return LanNetworkInfo.fromMap(raw);
+    } catch (_) {
+      return LanNetworkInfo.empty;
+    }
+  }
+
+  /// Discovers `_http._tcp.` services on the LAN via Android `NsdManager`.
+  static Future<List<DiscoveredMdnsService>> discoverLanMdnsServices({
+    int timeoutMs = 1600,
+  }) async {
+    if (kIsWeb || !Platform.isAndroid) return const [];
+    try {
+      final raw = await _channel.invokeListMethod<Object?>(
+        'discoverLanMdnsServices',
+        {'timeoutMs': timeoutMs},
+      );
+      if (raw == null) return const [];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(DiscoveredMdnsService.fromMap)
+          .where((s) => s.host.isNotEmpty && s.port > 0)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Launches Android SAF document picker and copies the selected playlist
+  /// into app-private storage.
+  static Future<PickedPlaylistFile?> pickPlaylistFile() async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>(
+        'pickPlaylistFile',
+      );
+      if (raw == null) return null;
+      final picked = PickedPlaylistFile.fromMap(raw);
+      return picked.path.isEmpty ? null : picked;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Triggers an Android 11/14+ semantic haptic feedback pulse.
+  static Future<void> performHaptic(AndroidHapticType type) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('performHaptic', {'type': type.name});
+    } catch (_) {}
   }
 
   /// Sets callbacks for native Android media notification & PiP actions.

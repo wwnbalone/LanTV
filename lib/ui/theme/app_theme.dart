@@ -185,15 +185,29 @@ class AppTheme {
   static const Color textSecondary = Color(0xFFCAC4D0);
   static const Color textMuted = Color(0xFF938F99);
 
-  static ThemeData dark([AppColorSeed seed = AppColorSeed.m3Baseline]) =>
-      _build(seed, Brightness.dark);
+  static ThemeData dark([
+    AppColorSeed seed = AppColorSeed.m3Baseline,
+    Color? dynamicSeedColor,
+  ]) =>
+      _build(seed, Brightness.dark, dynamicSeedColor: dynamicSeedColor);
 
-  static ThemeData light([AppColorSeed seed = AppColorSeed.m3Baseline]) =>
-      _build(seed, Brightness.light);
+  static ThemeData light([
+    AppColorSeed seed = AppColorSeed.m3Baseline,
+    Color? dynamicSeedColor,
+  ]) =>
+      _build(seed, Brightness.light, dynamicSeedColor: dynamicSeedColor);
 
-  static ThemeData _build(AppColorSeed seed, Brightness brightness) {
+  static ThemeData _build(
+    AppColorSeed seed,
+    Brightness brightness, {
+    Color? dynamicSeedColor,
+  }) {
+    final effectiveSeedColor =
+        (seed == AppColorSeed.dynamicWallpaper && dynamicSeedColor != null)
+            ? dynamicSeedColor
+            : Color(seed.seedValue);
     final scheme = ColorScheme.fromSeed(
-      seedColor: Color(seed.seedValue),
+      seedColor: effectiveSeedColor,
       brightness: brightness,
     );
 
@@ -283,6 +297,24 @@ class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
         ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: scheme.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        dragHandleColor: scheme.onSurfaceVariant.withValues(alpha: 0.42),
+        dragHandleSize: const Size(36, 4),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+      ),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+          TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: FadeForwardsPageTransitionsBuilder(),
+        },
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: scheme.surfaceContainer,

@@ -318,7 +318,12 @@ void main() {
     expect(find.text('选择一个频道开始观看'), findsOneWidget);
     expect(find.byKey(const Key('portrait_player_tap_area')), findsNothing);
 
-    await tester.tap(find.text('CCTV-1 综合'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('CCTV-1 综合'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('portrait_idle_banner')), findsNothing);
     expect(find.byKey(const Key('portrait_player_tap_area')), findsOneWidget);
