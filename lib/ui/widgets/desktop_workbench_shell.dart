@@ -12,6 +12,7 @@ import '../theme/app_theme.dart';
 import 'app_brand_logo.dart';
 import 'channel_logo.dart';
 import 'command_palette_dialog.dart';
+import 'epg_catchup_drawer.dart';
 import 'player_osd_overlay.dart';
 import 'quality_badge.dart';
 import 'quality_switcher_sheet.dart';
@@ -51,12 +52,14 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
   static const double _fullscreenChannelItemExtent = 58.0;
 
   bool _sidebarOpen = true;
+  bool _sidebarShowEpg = false;
   bool _isFullscreen = false;
   bool _alwaysOnTop = false;
   bool _showPalette = false;
   bool _showQualityOverlay = false;
   bool _fullscreenHudVisible = false;
   bool _fullscreenDrawerOpen = false;
+  bool _fullscreenEpgOpen = false;
   bool _volumeHudVisible = false;
   double _lastNonZeroVolume = 80;
   String _toastMessage = '';
@@ -161,10 +164,11 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
     setState(() {
       _isFullscreen = next;
       _fullscreenDrawerOpen = false;
+      _fullscreenEpgOpen = false;
       if (next) _showFullscreenHudTemporarily();
     });
     unawaited(PlatformBridge.setFullscreen(next));
-    if (!next && _sidebarOpen) {
+    if (!next && _sidebarOpen && !_sidebarShowEpg) {
       _scrollSidebarToActive();
     }
   }
@@ -172,7 +176,7 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
   void _toggleSidebar() {
     final next = !_sidebarOpen;
     setState(() => _sidebarOpen = next);
-    if (next) _scrollSidebarToActive();
+    if (next && !_sidebarShowEpg) _scrollSidebarToActive();
   }
 
   void _openFullscreenDrawer() {
@@ -183,10 +187,42 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
     _fullscreenHudTimer?.cancel();
     setState(() {
       _showQualityOverlay = false;
+      _fullscreenEpgOpen = false;
       _fullscreenDrawerOpen = true;
       _fullscreenHudVisible = true;
     });
     _scrollFullscreenDrawerToActive();
+  }
+
+  void _toggleEpgPanel() {
+    final ch = widget.app.playback.currentChannel;
+    if (ch != null) {
+      unawaited(widget.app.selectGuideChannel(ch));
+    }
+    if (_isFullscreen) {
+      if (_fullscreenEpgOpen) {
+        setState(() => _fullscreenEpgOpen = false);
+        _showFullscreenHudTemporarily();
+      } else {
+        _fullscreenHudTimer?.cancel();
+        setState(() {
+          _showQualityOverlay = false;
+          _fullscreenDrawerOpen = false;
+          _fullscreenEpgOpen = true;
+          _fullscreenHudVisible = true;
+        });
+      }
+      return;
+    }
+    if (_sidebarOpen && _sidebarShowEpg) {
+      setState(() => _sidebarShowEpg = false);
+      _scrollSidebarToActive();
+    } else {
+      setState(() {
+        _sidebarOpen = true;
+        _sidebarShowEpg = true;
+      });
+    }
   }
 
   void _toggleFullscreenDrawer() {
@@ -258,6 +294,7 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
     _fullscreenHudTimer?.cancel();
     setState(() {
       _fullscreenDrawerOpen = false;
+      _fullscreenEpgOpen = false;
       _showQualityOverlay = true;
     });
   }
@@ -266,9 +303,12 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
     if (!_isFullscreen) return;
     setState(() => _fullscreenHudVisible = true);
     _fullscreenHudTimer?.cancel();
-    if (_fullscreenDrawerOpen || _showQualityOverlay) return;
+    if (_fullscreenDrawerOpen || _fullscreenEpgOpen || _showQualityOverlay) return;
     _fullscreenHudTimer = Timer(const Duration(milliseconds: 3000), () {
-      if (mounted && !_fullscreenDrawerOpen && !_showQualityOverlay) {
+      if (mounted &&
+          !_fullscreenDrawerOpen &&
+          !_fullscreenEpgOpen &&
+          !_showQualityOverlay) {
         setState(() => _fullscreenHudVisible = false);
       }
     });
@@ -359,6 +399,10 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
         setState(() => _showQualityOverlay = false);
         return KeyEventResult.handled;
       }
+      if (_fullscreenEpgOpen) {
+        setState(() => _fullscreenEpgOpen = false);
+        return KeyEventResult.handled;
+      }
       if (_fullscreenDrawerOpen) {
         setState(() => _fullscreenDrawerOpen = false);
         return KeyEventResult.handled;
@@ -385,6 +429,11 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
 
     if (key == LogicalKeyboardKey.keyQ) {
       setState(() => _showQualityOverlay = !_showQualityOverlay);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyE) {
+      _toggleEpgPanel();
       return KeyEventResult.handled;
     }
 
@@ -1045,6 +1094,15 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                                   widget.app.playRelativeChannel(1),
                             ),
                             IconButton(
+                              tooltip: '节目单 (E)',
+                              icon: const Icon(Icons.event_note_rounded),
+                              color: _fullscreenEpgOpen
+                                  ? AppTheme.darkColors.primary
+                                  : Colors.white,
+                              iconSize: 20,
+                              onPressed: _toggleEpgPanel,
+                            ),
+                            IconButton(
                               tooltip: '频道列表 (L)',
                               icon: const Icon(Icons.list_rounded),
                               color: Colors.white,
@@ -1203,6 +1261,34 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                       ),
                     ),
                   ),
+                // Right-side translucent EPG drawer in fullscreen mode
+                if (_isFullscreen && _fullscreenEpgOpen)
+                  Positioned(
+                    top: 16,
+                    bottom: 84,
+                    right: 16,
+                    width: 340,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: AppTheme.darkColors.overlay,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.12),
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: EpgCatchupDrawer(
+                        controller: widget.app,
+                        isEmbedded: true,
+                        darkOverlay: true,
+                        onConfigureEpg: widget.onOpenSubscriptions,
+                        onClose: () {
+                          setState(() => _fullscreenEpgOpen = false);
+                          _showFullscreenHudTemporarily();
+                        },
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -1352,6 +1438,7 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
             ChannelLogo(
               name: ch.name,
               logoUrl: ch.logoUrl,
+              epgIconUrl: widget.app.epgIconFor(ch),
               width: 34,
               height: 28,
             ),
@@ -1508,6 +1595,15 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
             ),
           const SizedBox(width: 4),
           IconButton(
+            key: const Key('desktop_epg_button'),
+            tooltip: '节目单与回看 (E)',
+            icon: const Icon(Icons.event_note_rounded, size: 20),
+            color: (_sidebarOpen && _sidebarShowEpg)
+                ? c.primary
+                : c.onSurfaceVar,
+            onPressed: _toggleEpgPanel,
+          ),
+          IconButton(
             tooltip: '全屏 (Enter / F11)',
             icon: const Icon(Icons.fullscreen_rounded, size: 22),
             color: c.onSurfaceVar,
@@ -1536,6 +1632,119 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
       ),
       child: Column(
         children: [
+          // Top 2-tab switcher: Channels | Program Guide
+          Container(
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: c.outlineVariant)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Material(
+                    color: !_sidebarShowEpg
+                        ? c.primaryContainer
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    child: InkWell(
+                      key: const Key('desktop_sidebar_channels_tab'),
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        if (!_sidebarShowEpg) return;
+                        setState(() => _sidebarShowEpg = false);
+                        _scrollSidebarToActive();
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.live_tv_rounded,
+                              size: 14,
+                              color: !_sidebarShowEpg
+                                  ? c.onPrimaryContainer
+                                  : c.onSurfaceVar,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '频道',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: !_sidebarShowEpg
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: !_sidebarShowEpg
+                                    ? c.onPrimaryContainer
+                                    : c.onSurfaceVar,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Material(
+                    color: _sidebarShowEpg
+                        ? c.primaryContainer
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    child: InkWell(
+                      key: const Key('desktop_sidebar_epg_tab'),
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        if (activeChannel != null) {
+                          unawaited(app.selectGuideChannel(activeChannel));
+                        }
+                        setState(() => _sidebarShowEpg = true);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.event_note_rounded,
+                              size: 14,
+                              color: _sidebarShowEpg
+                                  ? c.onPrimaryContainer
+                                  : c.onSurfaceVar,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '节目单',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: _sidebarShowEpg
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: _sidebarShowEpg
+                                    ? c.onPrimaryContainer
+                                    : c.onSurfaceVar,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          if (_sidebarShowEpg)
+            Expanded(
+              child: EpgCatchupDrawer(
+                controller: app,
+                isEmbedded: true,
+                onConfigureEpg: widget.onOpenSubscriptions,
+              ),
+            )
+          else ...[
           // Compact horizontal group strip
           Container(
             height: 46,
@@ -1598,11 +1807,9 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                       final ch = channels[idx];
                       final isActive = ch.id == activeChannel?.id;
                       final epg = app.currentProgramFor(ch);
-                      final firstTag = ch.sources.isNotEmpty
-                          ? (ch.sources.first.qualityTag.isNotEmpty
-                              ? ch.sources.first.qualityTag
-                              : ch.sources.first.label)
-                          : '';
+                      final firstTag = isActive
+                          ? (playback.activeSource?.displayTag ?? '')
+                          : (ch.primarySource?.displayTag ?? '');
 
                       return Container(
                         key: isActive ? _activeSidebarItemKey : null,
@@ -1647,6 +1854,7 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                                     ChannelLogo(
                                       name: ch.name,
                                       logoUrl: ch.logoUrl,
+                                      epgIconUrl: app.epgIconFor(ch),
                                       width: 32,
                                       height: 26,
                                       borderRadius: 7,
@@ -1686,18 +1894,61 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                                         ],
                                       ),
                                     ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      isActive ? '播放中' : firstTag,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: isActive
-                                            ? FontWeight.w600
-                                            : FontWeight.w400,
-                                        color: isActive
-                                            ? c.onPrimaryContainer
-                                            : c.onSurfaceVar,
-                                      ),
+                                    const SizedBox(width: 4),
+                                    Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          onTap: () {
+                                            final willFav = !ch.isFavorite;
+                                            unawaited(app.toggleFavorite(ch));
+                                            _showToast(
+                                              willFav
+                                                  ? '已收藏 ${ch.name}'
+                                                  : '已取消收藏 ${ch.name}',
+                                              icon: willFav
+                                                  ? Icons.star_rounded
+                                                  : Icons.star_outline_rounded,
+                                            );
+                                          },
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(2),
+                                            child: Icon(
+                                              ch.isFavorite
+                                                  ? Icons.star_rounded
+                                                  : Icons.star_outline_rounded,
+                                              size: 15,
+                                              color: ch.isFavorite
+                                                  ? c.primary
+                                                  : (isActive
+                                                      ? c.onPrimaryContainer
+                                                          .withValues(
+                                                            alpha: 0.65,
+                                                          )
+                                                      : c.onSurfaceVar
+                                                          .withValues(
+                                                            alpha: 0.55,
+                                                          )),
+                                            ),
+                                          ),
+                                        ),
+                                        Text(
+                                          isActive ? '播放中' : firstTag,
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: isActive
+                                                ? FontWeight.w600
+                                                : FontWeight.w400,
+                                            color: isActive
+                                                ? c.onPrimaryContainer
+                                                : c.onSurfaceVar,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
@@ -1762,6 +2013,7 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                     },
                   ),
           ),
+          ],
         ],
       ),
     );

@@ -939,7 +939,7 @@ class _SourceEditorSurfaceState extends State<_SourceEditorSurface> {
               enableSuggestions: false,
               autofillHints: const [AutofillHints.url],
               decoration: InputDecoration(
-                labelText: 'XMLTV EPG 地址（可选，留空不影响播放）',
+                labelText: 'XMLTV EPG 地址（可选，留空自动使用内置公开节目单）',
                 prefixIcon:
                     const Icon(Icons.event_note_outlined, size: 19),
                 suffixIcon: Row(
@@ -958,6 +958,32 @@ class _SourceEditorSurfaceState extends State<_SourceEditorSurface> {
                     ),
                   ],
                 ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 30,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final preset in const [
+                    ('112114 节目单', 'https://epg.112114.xyz/pp.xml.gz'),
+                    ('51zmt 节目单', 'http://epg.51zmt.top:8000/e.xml.gz'),
+                    ('epg.pw 节目单', 'https://epg.pw/xmltv/epg_CN.xml.gz'),
+                  ]) ...[
+                    ActionChip(
+                      label: Text(
+                        preset.$1,
+                        style: TextStyle(fontSize: 11.5, color: c.onSurfaceVar),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onPressed: () => _epgCtrl.text = preset.$2,
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                ],
               ),
             ),
 

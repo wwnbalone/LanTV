@@ -276,6 +276,8 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                                       ChannelLogo(
                                         name: ch.name,
                                         logoUrl: ch.logoUrl,
+                                        epgIconUrl: widget.controller
+                                            .epgIconFor(ch),
                                         width: 30,
                                         height: 24,
                                         borderRadius: 6,

@@ -33,7 +33,11 @@ class StreamingXmltvParser {
   );
 
   /// Parses an XMLTV `yyyyMMddHHmmss +0800` timestamp into UTC [DateTime].
-  static DateTime? parseXmltvDate(String? raw) {
+  ///
+  /// When the timestamp omits an explicit timezone offset, [defaultOffset]
+  /// (defaulting to `DateTime.now().timeZoneOffset`) is subtracted so local
+  /// Chinese XMLTV feeds do not shift by 8 hours.
+  static DateTime? parseXmltvDate(String? raw, {Duration? defaultOffset}) {
     if (raw == null) return null;
     final trimmed = raw.trim();
     final match = _xmltvDatePattern.firstMatch(trimmed);
@@ -53,6 +57,8 @@ class StreamingXmltvParser {
       final offset = Duration(hours: offsetHours, minutes: offsetMinutes);
       // Convert local-with-offset to UTC: e.g. +0800 means subtract 8 hours.
       utc = sign == '+' ? utc.subtract(offset) : utc.add(offset);
+    } else {
+      utc = utc.subtract(defaultOffset ?? DateTime.now().timeZoneOffset);
     }
     return utc;
   }
@@ -67,6 +73,7 @@ class StreamingXmltvParser {
     int batchSize = 500,
     int retentionDays = 8,
     int lookaheadDays = 2,
+    Duration? defaultTimezoneOffset,
     DateTime? nowUtc,
   }) async {
     final referenceNow = (nowUtc ?? DateTime.now()).toUtc();
@@ -154,8 +161,14 @@ class StreamingXmltvParser {
             if (!event.isSelfClosing) {
               inProgramme = true;
               progChannelId = attrValue(event.attributes, 'channel').trim();
-              progStart = parseXmltvDate(attrValue(event.attributes, 'start'));
-              progEnd = parseXmltvDate(attrValue(event.attributes, 'stop'));
+              progStart = parseXmltvDate(
+                attrValue(event.attributes, 'start'),
+                defaultOffset: defaultTimezoneOffset,
+              );
+              progEnd = parseXmltvDate(
+                attrValue(event.attributes, 'stop'),
+                defaultOffset: defaultTimezoneOffset,
+              );
               titleBuf.clear();
               descBuf.clear();
             }

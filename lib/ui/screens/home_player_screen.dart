@@ -43,6 +43,7 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
   bool _showBufferingPill = false;
   bool _handlingSharedSource = false;
   Timer? _bufferDelayTimer;
+  Timer? _epgClockTimer;
 
   @override
   void initState() {
@@ -51,6 +52,11 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
     PlatformBridge.sharedSourceSignal.addListener(_onSharedSourceReceived);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _checkPendingSharedSource();
+    });
+    _epgClockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) {
+        unawaited(context.read<AppController>().refreshCurrentProgramsIfNeeded());
+      }
     });
   }
 
@@ -126,6 +132,7 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
     PlatformBridge.sharedSourceSignal.removeListener(_onSharedSourceReceived);
     _attachedPlayback?.removeListener(_onPlaybackChanged);
     _bufferDelayTimer?.cancel();
+    _epgClockTimer?.cancel();
     super.dispose();
   }
 

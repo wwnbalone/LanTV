@@ -40,7 +40,7 @@ void main() {
       await db.setPreferredSourceIndex(channels.first.id!, 1);
       await db.recordWatchHistory(subId, channels.first.id!);
 
-      // Re-sync channels and verify favorite + preferred source survive via stable_key
+      // Re-sync channels with a changed tvgId and verify favorite + preferred source still survive via name fallback
       await db.replaceChannels(
         subscriptionId: subId,
         channels: const [
@@ -49,7 +49,7 @@ void main() {
             channelNumber: 1,
             name: 'CCTV-1',
             groupTitle: '央视',
-            tvgId: 'CCTV1',
+            tvgId: 'CCTV1_NEW',
             sources: [ChannelSource(url: 'http://a/1'), ChannelSource(url: 'http://a/2')],
           ),
         ],

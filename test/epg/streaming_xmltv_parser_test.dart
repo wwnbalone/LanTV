@@ -123,5 +123,91 @@ void main() {
         'custom_id',
       );
     });
+
+    test('uses defaultOffset for offset-less XMLTV timestamps', () {
+      final parsed = StreamingXmltvParser.parseXmltvDate(
+        '20261222120000',
+        defaultOffset: const Duration(hours: 8),
+      );
+      expect(parsed, DateTime.utc(2026, 12, 22, 4, 0, 0));
+
+      final explicitUtc = StreamingXmltvParser.parseXmltvDate(
+        '20261222120000 +0000',
+        defaultOffset: const Duration(hours: 8),
+      );
+      expect(explicitUtc, DateTime.utc(2026, 12, 22, 12, 0, 0));
+    });
+
+    test('rejects colliding numeric tvg-id when display name contradicts channel name', () {
+      const adapter = BeijingUnicomAdapter();
+      final matcher = EpgMatcher(
+        adapter: adapter,
+        epgChannels: const [
+          EpgChannel(epgId: '1', displayNames: ['广东体育']),
+          EpgChannel(epgId: 'cctv1_real', displayNames: ['CCTV-1综合']),
+          EpgChannel(epgId: 'btv_kj', displayNames: ['BTV科教']),
+          EpgChannel(epgId: 'btv_ty', displayNames: ['BTV体育']),
+          EpgChannel(epgId: 'kaku', displayNames: ['卡酷动画']),
+        ],
+      );
+
+      // Numeric tvg-id="1" contradicts CCTV-1综合 -> falls back to name match.
+      expect(
+        matcher.match(const Channel(
+          subscriptionId: 1,
+          channelNumber: 1,
+          name: 'CCTV-1综合',
+          tvgId: '1',
+        )),
+        'cctv1_real',
+      );
+      expect(
+        matcher.match(const Channel(
+          subscriptionId: 1,
+          channelNumber: 2,
+          name: 'BRTV纪实科教',
+        )),
+        'btv_kj',
+      );
+      expect(
+        matcher.match(const Channel(
+          subscriptionId: 1,
+          channelNumber: 3,
+          name: 'BRTV体育休闲',
+        )),
+        'btv_ty',
+      );
+      expect(
+        matcher.match(const Channel(
+          subscriptionId: 1,
+          channelNumber: 4,
+          name: 'BRTV卡酷少儿',
+        )),
+        'kaku',
+      );
+    });
+
+    test('normalizes CCTV 4K/8K, CCTV-4 Europe/America, CGTN, CETV, and 超高清', () {
+      const adapter = BeijingUnicomAdapter();
+      expect(adapter.normalizeChannelNameForEpg('CCTV 4K 超高清'), 'CCTV4K');
+      expect(adapter.normalizeChannelNameForEpg('CCTV 8K'), 'CCTV8K');
+      expect(adapter.normalizeChannelNameForEpg('CCTV-4 中文国际 欧洲'), 'CCTV4欧洲');
+      expect(adapter.normalizeChannelNameForEpg('CCTV4EUO'), 'CCTV4欧洲');
+      expect(adapter.normalizeChannelNameForEpg('CCTV-4 中文国际 美洲'), 'CCTV4美洲');
+      expect(adapter.normalizeChannelNameForEpg('CCTV4AME'), 'CCTV4美洲');
+      expect(adapter.normalizeChannelNameForEpg('CGTN 记录'), 'CGTN纪录');
+      expect(adapter.normalizeChannelNameForEpg('CGTN 新闻'), 'CGTN');
+      expect(adapter.normalizeChannelNameForEpg('中国教育1台'), 'CETV1');
+      expect(adapter.normalizeChannelNameForEpg('中国教育一套'), 'CETV1');
+      expect(adapter.normalizeChannelNameForEpg('BRTV纪实科教'), 'BTV纪实科教');
+      expect(adapter.normalizeChannelNameForEpg('BTV科教'), 'BTV纪实科教');
+      expect(adapter.normalizeChannelNameForEpg('北京纪实'), 'BTV纪实科教');
+      expect(adapter.normalizeChannelNameForEpg('求索记录'), '求索纪录');
+      expect(adapter.normalizeChannelNameForEpg('BRTV体育休闲'), 'BTV体育休闲');
+      expect(adapter.normalizeChannelNameForEpg('BTV体育'), 'BTV体育休闲');
+      expect(adapter.normalizeChannelNameForEpg('BRTV卡酷少儿'), '卡酷少儿');
+      expect(adapter.normalizeChannelNameForEpg('卡酷动画'), '卡酷少儿');
+      expect(adapter.normalizeChannelNameForEpg('北京卫视 超高清'), '北京卫视');
+    });
   });
 }

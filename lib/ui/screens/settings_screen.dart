@@ -380,6 +380,7 @@ class SettingsScreen extends StatelessWidget {
                     children: [
                       _ShortcutTile(keys: 'Ctrl+K / /', label: '桌面全局搜台'),
                       _ShortcutTile(keys: 'L', label: '收起/展开频道栏'),
+                      _ShortcutTile(keys: 'E', label: '节目单与回看'),
                       _ShortcutTile(keys: '↑ / ↓', label: '上一台 / 下一台'),
                       _ShortcutTile(keys: 'TV ← / →', label: '直接切换画质'),
                       _ShortcutTile(keys: 'TV OK', label: '左双栏选台抽屉'),
@@ -403,15 +404,40 @@ class SettingsScreen extends StatelessWidget {
             const _SectionHeader(icon: Icons.storage_rounded, title: '缓存与配置备份'),
             _SettingsCard(
               children: [
+                SwitchListTile(
+                  title: const Text('内置公开节目单兜底'),
+                  subtitle: Text(
+                    '当订阅未提供 EPG 时，自动拉取 112114 / 51zmt / epg.pw XMLTV 节目单',
+                    style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
+                  ),
+                  value: s.enableBuiltinEpgFallback,
+                  onChanged: (v) => app.updateSettings(
+                    s.copyWith(enableBuiltinEpgFallback: v),
+                  ),
+                ),
+                const Divider(),
                 ListTile(
                   leading: Icon(Icons.event_note_outlined, color: c.primary),
                   title: const Text('SQLite 节目单缓存'),
                   subtitle: Text(
-                    '当前订阅已索引 ${app.epgProgramCount} 条节目（保留 ${s.epgRetentionDays} 天）',
+                    app.isSyncingEpg
+                        ? '正在同步最新节目单…'
+                        : '当前订阅已索引 ${app.epgProgramCount} 条节目（保留 ${s.epgRetentionDays} 天）',
                   ),
-                  trailing: TextButton(
-                    onPressed: app.clearCurrentEpg,
-                    child: const Text('清空'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton(
+                        onPressed: app.isSyncingEpg
+                            ? null
+                            : () => unawaited(app.refreshEpg(force: true)),
+                        child: const Text('立即刷新'),
+                      ),
+                      TextButton(
+                        onPressed: app.clearCurrentEpg,
+                        child: const Text('清空'),
+                      ),
+                    ],
                   ),
                 ),
                 const Divider(),

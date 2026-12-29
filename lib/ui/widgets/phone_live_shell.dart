@@ -11,6 +11,7 @@ import '../../core/platform/platform_bridge.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 import 'channel_logo.dart';
+import 'epg_catchup_drawer.dart';
 import 'quality_badge.dart';
 import 'quality_switcher_sheet.dart';
 import 'update_check_dialog.dart';
@@ -64,6 +65,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   bool _portraitControlsVisible = true;
   bool _landscapeControlsVisible = true;
   bool _landscapeDrawerOpen = false;
+  bool _landscapeEpgOpen = false;
   bool _landscapeQualityOpen = false;
   bool _enteredLandscapeManually = false;
   bool _dragOnLeftSide = true;
@@ -265,6 +267,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
         _portraitQualityOpen = false;
         _landscapeControlsVisible = true;
         _landscapeDrawerOpen = false;
+        _landscapeEpgOpen = false;
         _landscapeQualityOpen = false;
       });
       unawaited(PlatformBridge.setFullscreen(true));
@@ -279,6 +282,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
         _isLandscapeFullscreen = false;
         _navIndex = 0;
         _landscapeDrawerOpen = false;
+        _landscapeEpgOpen = false;
         _landscapeQualityOpen = false;
         _portraitControlsVisible = true;
       });
@@ -357,6 +361,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       _portraitQualityOpen = false;
       _landscapeControlsVisible = true;
       _landscapeDrawerOpen = false;
+      _landscapeEpgOpen = false;
       _landscapeQualityOpen = false;
     });
     unawaited(PlatformBridge.setFullscreen(true));
@@ -379,6 +384,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       _isLandscapeFullscreen = false;
       _navIndex = 0;
       _landscapeDrawerOpen = false;
+      _landscapeEpgOpen = false;
       _landscapeQualityOpen = false;
       _enteredLandscapeManually = false;
       _portraitControlsVisible = true;
@@ -413,9 +419,39 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     _controlsHideTimer?.cancel();
     setState(() {
       _landscapeQualityOpen = false;
+      _landscapeEpgOpen = false;
       _landscapeDrawerOpen = true;
     });
     _scrollLandscapeDrawerToActive();
+  }
+
+  void _openPortraitEpgSheet(BuildContext context) {
+    final app = widget.app;
+    final ch = app.playback.currentChannel;
+    if (ch != null) {
+      unawaited(app.selectGuideChannel(ch));
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetCtx) => AnimatedBuilder(
+        animation: app,
+        builder: (_, _) => SizedBox(
+          height: MediaQuery.sizeOf(sheetCtx).height * 0.72,
+          child: EpgCatchupDrawer(
+            controller: app,
+            isEmbedded: true,
+            onProgramSelected: (_) => Navigator.of(sheetCtx).pop(),
+            onConfigureEpg: () {
+              Navigator.of(sheetCtx).pop();
+              widget.onOpenSubscriptions();
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   void _scrollLandscapeDrawerToActive() {
@@ -485,6 +521,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       if (mounted &&
           _isLandscapeFullscreen &&
           !_landscapeDrawerOpen &&
+          !_landscapeEpgOpen &&
           !_landscapeQualityOpen) {
         setState(() => _landscapeControlsVisible = false);
       }
@@ -541,6 +578,9 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
         if (_isLandscapeFullscreen) {
           if (_landscapeQualityOpen) {
             setState(() => _landscapeQualityOpen = false);
+            if (_landscapeControlsVisible) _scheduleControlsHide();
+          } else if (_landscapeEpgOpen) {
+            setState(() => _landscapeEpgOpen = false);
             if (_landscapeControlsVisible) _scheduleControlsHide();
           } else if (_landscapeDrawerOpen) {
             setState(() => _landscapeDrawerOpen = false);
@@ -951,6 +991,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                   ChannelLogo(
                     name: target.name,
                     logoUrl: target.logoUrl,
+                    epgIconUrl: app.epgIconFor(target),
                     width: 44,
                     height: 34,
                     borderRadius: 9,
@@ -1144,7 +1185,22 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
             else
               QualityBadge(label: src.displayTag),
           ],
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
+          IconButton(
+            key: const Key('portrait_epg_button'),
+            tooltip: '节目单与回看',
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              backgroundColor: c.surfaceContainer,
+            ),
+            icon: Icon(
+              Icons.event_note_rounded,
+              color: c.onSurfaceVar,
+              size: 19,
+            ),
+            onPressed: () => _openPortraitEpgSheet(context),
+          ),
+          const SizedBox(width: 4),
           IconButton(
             tooltip: isFav ? '取消收藏' : '收藏频道',
             visualDensity: VisualDensity.compact,
@@ -1362,7 +1418,9 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
         itemBuilder: (context, idx) {
           final ch = channels[idx];
           final isActive = ch.id == activeId;
-          final q = ch.sources.isNotEmpty ? ch.sources.first.displayTag : '';
+          final q = isActive
+              ? (app.playback.activeSource?.displayTag ?? '')
+              : (ch.primarySource?.displayTag ?? '');
           return Material(
             color: isActive ? c.primaryContainer : c.surfaceLow,
             borderRadius: BorderRadius.circular(16),
@@ -1381,19 +1439,47 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                         ChannelLogo(
                           name: ch.name,
                           logoUrl: ch.logoUrl,
+                          epgIconUrl: app.epgIconFor(ch),
                           width: 34,
                           height: 28,
                         ),
-                        if (q.isNotEmpty)
-                          Text(
-                            q,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color:
-                                  isActive ? c.onPrimaryContainer : c.primary,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (q.isNotEmpty)
+                              Text(
+                                q,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: isActive
+                                      ? c.onPrimaryContainer
+                                      : c.primary,
+                                ),
+                              ),
+                            const SizedBox(width: 2),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: () => unawaited(app.toggleFavorite(ch)),
+                              child: Padding(
+                                padding: const EdgeInsets.all(2),
+                                child: Icon(
+                                  ch.isFavorite
+                                      ? Icons.star_rounded
+                                      : Icons.star_outline_rounded,
+                                  size: 16,
+                                  color: ch.isFavorite
+                                      ? c.primary
+                                      : (isActive
+                                          ? c.onPrimaryContainer
+                                              .withValues(alpha: 0.65)
+                                          : c.onSurfaceVar
+                                              .withValues(alpha: 0.6)),
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
+                        ),
                       ],
                     ),
                     Column(
@@ -1442,7 +1528,9 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
         final ch = channels[idx];
         final isActive = ch.id == activeId;
         final epg = app.currentProgramFor(ch);
-        final q = ch.sources.isNotEmpty ? ch.sources.first.displayTag : '';
+        final q = isActive
+            ? (app.playback.activeSource?.displayTag ?? '')
+            : (ch.primarySource?.displayTag ?? '');
 
         return Padding(
           padding: const EdgeInsets.only(bottom: 4),
@@ -1462,6 +1550,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                     ChannelLogo(
                       name: ch.name,
                       logoUrl: ch.logoUrl,
+                      epgIconUrl: app.epgIconFor(ch),
                       width: 38,
                       height: 30,
                     ),
@@ -1501,17 +1590,38 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                       ),
                     ),
                     if (q.isNotEmpty) ...[
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       Text(
                         q,
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 11.5,
                           color: isActive
                               ? c.onPrimaryContainer
                               : c.onSurfaceVar,
                         ),
                       ),
                     ],
+                    IconButton(
+                      tooltip: ch.isFavorite ? '取消收藏' : '收藏频道',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        ch.isFavorite
+                            ? Icons.star_rounded
+                            : Icons.star_outline_rounded,
+                        size: 18,
+                        color: ch.isFavorite
+                            ? c.primary
+                            : (isActive
+                                ? c.onPrimaryContainer.withValues(alpha: 0.65)
+                                : c.onSurfaceVar.withValues(alpha: 0.6)),
+                      ),
+                      onPressed: () => unawaited(app.toggleFavorite(ch)),
+                    ),
                   ],
                 ),
               ),
@@ -1839,6 +1949,11 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                     if (_landscapeControlsVisible) _scheduleControlsHide();
                     return;
                   }
+                  if (_landscapeEpgOpen) {
+                    setState(() => _landscapeEpgOpen = false);
+                    if (_landscapeControlsVisible) _scheduleControlsHide();
+                    return;
+                  }
                   if (_landscapeDrawerOpen) {
                     setState(() => _landscapeDrawerOpen = false);
                     if (_landscapeControlsVisible) _scheduleControlsHide();
@@ -1986,6 +2101,11 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                               backgroundColor:
                                   Colors.white.withValues(alpha: 0.16),
                               foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              minimumSize: const Size(0, 36),
                             ),
                             onPressed: () {
                               app.playRelativeChannel(1);
@@ -1995,43 +2115,90 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                           ),
                           const SizedBox(width: 8),
                           if (src != null && src.displayTag.isNotEmpty)
-                            FilledButton.tonal(
-                              style: FilledButton.styleFrom(
-                                backgroundColor:
-                                    Colors.white.withValues(alpha: 0.16),
-                                foregroundColor: Colors.white,
-                              ),
-                              onPressed: () {
-                                if (ch != null && ch.sources.length > 1) {
-                                  _controlsHideTimer?.cancel();
-                                  setState(() {
-                                    _landscapeDrawerOpen = false;
-                                    _landscapeQualityOpen =
-                                        !_landscapeQualityOpen;
-                                  });
-                                  if (!_landscapeQualityOpen) {
+                            Flexible(
+                              child: FilledButton.tonal(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor:
+                                      Colors.white.withValues(alpha: 0.16),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 8,
+                                  ),
+                                  minimumSize: const Size(0, 36),
+                                ),
+                                onPressed: () {
+                                  if (ch != null && ch.sources.length > 1) {
+                                    _controlsHideTimer?.cancel();
+                                    setState(() {
+                                      _landscapeDrawerOpen = false;
+                                      _landscapeEpgOpen = false;
+                                      _landscapeQualityOpen =
+                                          !_landscapeQualityOpen;
+                                    });
+                                    if (!_landscapeQualityOpen) {
+                                      _scheduleControlsHide();
+                                    }
+                                  } else {
+                                    _showGestureHud(
+                                      '当前频道仅有一路直播源',
+                                      Icons.high_quality_rounded,
+                                    );
                                     _scheduleControlsHide();
                                   }
-                                } else {
-                                  _showGestureHud(
-                                    '当前频道仅有一路直播源',
-                                    Icons.high_quality_rounded,
-                                  );
-                                  _scheduleControlsHide();
-                                }
-                              },
-                              child: Text(
-                                ch != null && ch.sources.length > 1
-                                    ? '${src.displayTag} ▾'
-                                    : src.displayTag,
+                                },
+                                child: Text(
+                                  ch != null && ch.sources.length > 1
+                                      ? '${src.displayTag} ▾'
+                                      : src.displayTag,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             ),
                           const Spacer(),
                           FilledButton.tonal(
                             style: FilledButton.styleFrom(
                               backgroundColor:
+                                  Colors.white.withValues(alpha: 0.16),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              minimumSize: const Size(0, 36),
+                            ),
+                            onPressed: () {
+                              if (_landscapeEpgOpen) {
+                                setState(() => _landscapeEpgOpen = false);
+                                if (_landscapeControlsVisible) {
+                                  _scheduleControlsHide();
+                                }
+                              } else {
+                                if (ch != null) {
+                                  unawaited(app.selectGuideChannel(ch));
+                                }
+                                _controlsHideTimer?.cancel();
+                                setState(() {
+                                  _landscapeQualityOpen = false;
+                                  _landscapeDrawerOpen = false;
+                                  _landscapeEpgOpen = true;
+                                });
+                              }
+                            },
+                            child: const Text('节目单'),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              backgroundColor:
                                   Colors.white.withValues(alpha: 0.2),
                               foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              minimumSize: const Size(0, 36),
                             ),
                             onPressed: () {
                               if (_landscapeDrawerOpen) {
@@ -2074,6 +2241,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
               if (app.settings.showTvClock &&
                   !widget.isInPipMode &&
                   !_landscapeDrawerOpen &&
+                  !_landscapeEpgOpen &&
                   !_landscapeQualityOpen)
                 Positioned(
                   top: 0,
@@ -2203,6 +2371,33 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                  ),
+                ),
+
+              // Right-side translucent EPG slide-over in landscape fullscreen
+              if (_landscapeEpgOpen)
+                Positioned(
+                  top: 0,
+                  bottom: 0,
+                  right: 0,
+                  width: 300,
+                  child: Container(
+                    color: AppTheme.darkColors.overlay,
+                    child: SafeArea(
+                      left: false,
+                      child: EpgCatchupDrawer(
+                        controller: app,
+                        isEmbedded: true,
+                        darkOverlay: true,
+                        onConfigureEpg: widget.onOpenSubscriptions,
+                        onClose: () {
+                          setState(() => _landscapeEpgOpen = false);
+                          if (_landscapeControlsVisible) {
+                            _scheduleControlsHide();
+                          }
+                        },
                       ),
                     ),
                   ),

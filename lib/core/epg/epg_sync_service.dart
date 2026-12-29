@@ -18,6 +18,61 @@ class EpgSyncService {
   final AppDatabase db;
   final http.Client _httpClient;
 
+  /// Default public Chinese XMLTV feeds used as a fallback when a subscription
+  /// has no explicit `epgUrl` configured.
+  static const List<String> defaultPublicEpgUrls = [
+    'https://epg.112114.xyz/pp.xml.gz',
+    'http://epg.51zmt.top:8000/e.xml.gz',
+    'https://epg.pw/xmltv/epg_CN.xml.gz',
+  ];
+
+  /// Tries each candidate XMLTV URL in order and stops on the first feed that
+  /// produces at least one program. Throws the last error only if all fail.
+  Future<XmltvParseSummary> syncWithFallbacks({
+    required int subscriptionId,
+    required List<String> candidateUrls,
+    required RegionAdapter adapter,
+    String userAgent = '',
+    int retentionDays = 8,
+    Duration timeout = const Duration(seconds: 25),
+  }) async {
+    final cleaned = candidateUrls
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (cleaned.isEmpty) {
+      return const XmltvParseSummary(
+        channelCount: 0,
+        programCount: 0,
+        skippedOutOfWindowCount: 0,
+      );
+    }
+
+    Object? lastError;
+    XmltvParseSummary? lastSummary;
+    for (final url in cleaned) {
+      try {
+        final summary = await syncFromUrl(
+          subscriptionId: subscriptionId,
+          url: url,
+          adapter: adapter,
+          userAgent: userAgent,
+          retentionDays: retentionDays,
+          timeout: timeout,
+        );
+        lastSummary = summary;
+        if (summary.programCount > 0) {
+          return summary;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (lastSummary != null) return lastSummary;
+    throw lastError ?? const HttpException('全部 EPG 源均不可用');
+  }
+
   /// Syncs XMLTV from [url] (supports `http://`, `https://`, `file://`, or plain path).
   Future<XmltvParseSummary> syncFromUrl({
     required int subscriptionId,

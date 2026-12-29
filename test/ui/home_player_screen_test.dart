@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lan_iptv_player/app.dart';
 import 'package:lan_iptv_player/core/models/app_settings.dart';
 import 'package:lan_iptv_player/core/models/channel.dart';
+import 'package:lan_iptv_player/core/models/epg_program.dart';
 import 'package:lan_iptv_player/core/models/playback_state.dart';
 import 'package:lan_iptv_player/core/models/relay_config.dart';
 import 'package:lan_iptv_player/core/models/subscription.dart';
@@ -1124,5 +1125,238 @@ void main() {
     expect(find.byKey(const Key('portrait_player_tap_area')), findsOneWidget);
     expect(find.text('订阅与局域网网关'), findsNothing);
     expect(PlatformBridge.hasPendingOpenPlayer, isFalse);
+  });
+
+  testWidgets(
+      'favorite toggle syncs playback currentChannel and supports double toggle on desktop and phone',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      appController.dispose();
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    // Toggle favorite on -> both allChannels and playback.currentChannel update
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    expect(appController.playback.currentChannel?.isFavorite, isTrue);
+    expect(
+      appController.allChannels
+          .firstWhere((c) => c.id == appController.playback.currentChannel?.id)
+          .isFavorite,
+      isTrue,
+    );
+
+    // Toggle favorite off via keyF again (stale currentChannel bug regression)
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    expect(appController.playback.currentChannel?.isFavorite, isFalse);
+    expect(
+      appController.allChannels
+          .firstWhere((c) => c.id == appController.playback.currentChannel?.id)
+          .isFavorite,
+      isFalse,
+    );
+
+    // Repeat on phone layout via portrait star button
+    tester.view.physicalSize = const Size(420, 840);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('收藏频道').first);
+    await tester.pumpAndSettle();
+    expect(appController.playback.currentChannel?.isFavorite, isTrue);
+    await tester.tap(find.byTooltip('取消收藏').first);
+    await tester.pumpAndSettle();
+    expect(appController.playback.currentChannel?.isFavorite, isFalse);
+  });
+
+  testWidgets(
+      'desktop E shortcut and sidebar tab open EPG drawer with programs',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      appController.dispose();
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('desktop_sidebar_epg_tab')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('epg_refresh_button')), findsOneWidget);
+    expect(appController.selectedChannelPrograms, isNotEmpty);
+    expect(find.text('今天'), findsOneWidget);
+
+    // Toggle back to channels list with E
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('epg_refresh_button')), findsNothing);
+    expect(find.text('BRTV 北京卫视 4K'), findsOneWidget);
+
+    // Also works via tab tap
+    await tester.tap(find.byKey(const Key('desktop_sidebar_epg_tab')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('epg_refresh_button')), findsOneWidget);
+  });
+
+  testWidgets(
+      'phone portrait EPG button opens bottom sheet with programs',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController();
+    addTearDown(() async {
+      appController.dispose();
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('portrait_epg_button')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('portrait_epg_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('epg_refresh_button')), findsOneWidget);
+    expect(find.text('今天'), findsOneWidget);
+    expect(appController.selectedChannelPrograms, isNotEmpty);
+  });
+
+  testWidgets(
+      'TV leanback E shortcut opens and closes EPG overlay',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final appController = await _createAppController(tvModeOverride: true);
+    addTearDown(() async {
+      appController.dispose();
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('载入北京联通演示源'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('epg_refresh_button')), findsOneWidget);
+    expect(find.text('今天'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('epg_refresh_button')), findsNothing);
+  });
+
+  test('currentProgramFor never returns an expired program', () async {
+    final appController = await _createAppController();
+    addTearDown(() async {
+      appController.dispose();
+      await appController.db.close();
+      appController.playback.dispose();
+    });
+
+    final subId = await appController.subscriptionRepo.save(
+      const Subscription(
+        name: 'EPG Expiry Test',
+        url: 'http://192.168.1.1:5000/playlist.m3u',
+        isActive: true,
+        isDemo: true,
+      ),
+    );
+    await appController.db.replaceChannels(
+      subscriptionId: subId,
+      channels: [
+        Channel(
+          subscriptionId: subId,
+          channelNumber: 1,
+          name: 'CCTV-1',
+          groupTitle: '央视',
+          tvgId: 'CCTV1',
+          sources: const [
+            ChannelSource(url: 'http://192.168.1.1:5000/live/1.ts'),
+          ],
+        ),
+      ],
+    );
+    final ch = (await appController.db.getChannels(subId)).single;
+    await appController.db.updateChannelEpgMatches(subId, {ch.id!: 'CCTV1'});
+    final now = DateTime.now().toUtc();
+    await appController.db.insertEpgProgramsBatch([
+      EpgProgram(
+        subscriptionId: subId,
+        epgChannelId: 'CCTV1',
+        title: '即将结束的节目',
+        startUtc: now.subtract(const Duration(minutes: 30)),
+        endUtc: now.add(const Duration(milliseconds: 120)),
+      ),
+    ]);
+    await appController.reloadSubscriptions();
+    expect(appController.currentProgramFor(ch)?.title, '即将结束的节目');
+
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    expect(appController.currentProgramFor(ch), isNull);
   });
 }

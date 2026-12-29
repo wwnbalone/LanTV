@@ -236,18 +236,35 @@ class AppDatabase {
     await _db.transaction((txn) async {
       final prevRows = await txn.query(
         'channels',
-        columns: ['stable_key', 'is_favorite', 'preferred_source_index'],
+        columns: [
+          'name',
+          'group_title',
+          'stable_key',
+          'is_favorite',
+          'preferred_source_index',
+        ],
         where: 'subscription_id = ?',
         whereArgs: [subscriptionId],
       );
       final savedFavs = <String, bool>{};
+      final savedFavsByName = <String, bool>{};
       final savedSourceIdx = <String, int>{};
+      final savedSourceIdxByName = <String, int>{};
       for (final row in prevRows) {
         final key = (row['stable_key'] as String?) ?? '';
-        if (key.isEmpty) continue;
-        if ((row['is_favorite'] as int?) == 1) savedFavs[key] = true;
+        final name = (row['name'] as String?) ?? '';
+        final groupTitle = (row['group_title'] as String?) ?? '';
+        final nameKey = 'name:$groupTitle|$name';
+        final isFav = (row['is_favorite'] as int?) == 1;
         final idx = (row['preferred_source_index'] as int?) ?? 0;
-        if (idx > 0) savedSourceIdx[key] = idx;
+        if (key.isNotEmpty) {
+          if (isFav) savedFavs[key] = true;
+          if (idx > 0) savedSourceIdx[key] = idx;
+        }
+        if (name.isNotEmpty) {
+          if (isFav) savedFavsByName[nameKey] = true;
+          if (idx > 0) savedSourceIdxByName[nameKey] = idx;
+        }
       }
 
       await txn.delete(
@@ -258,11 +275,14 @@ class AppDatabase {
 
       final batch = txn.batch();
       for (final ch in channels) {
+        final nameKey = 'name:${ch.groupTitle}|${ch.name}';
         final normalized = ch.copyWith(
           subscriptionId: subscriptionId,
-          isFavorite: ch.isFavorite || (savedFavs[ch.stableKey] ?? false),
-          preferredSourceIndex:
-              savedSourceIdx[ch.stableKey] ?? ch.preferredSourceIndex,
+          isFavorite: ch.isFavorite ||
+              (savedFavs[ch.stableKey] ?? savedFavsByName[nameKey] ?? false),
+          preferredSourceIndex: savedSourceIdx[ch.stableKey] ??
+              savedSourceIdxByName[nameKey] ??
+              ch.preferredSourceIndex,
         );
         batch.insert('channels', normalized.toDbMap());
       }
@@ -510,6 +530,25 @@ class AppDatabase {
     return rows.map(EpgProgram.fromDbMap).toList();
   }
 
+  /// Returns non-empty `epg_id -> icon_url` pairs from `epg_channels`.
+  Future<Map<String, String>> getEpgChannelIcons(int subscriptionId) async {
+    final rows = await _db.query(
+      'epg_channels',
+      columns: ['epg_id', 'icon_url'],
+      where: "subscription_id = ? AND icon_url != ''",
+      whereArgs: [subscriptionId],
+    );
+    final result = <String, String>{};
+    for (final row in rows) {
+      final id = (row['epg_id'] as String?) ?? '';
+      final icon = (row['icon_url'] as String?) ?? '';
+      if (id.isNotEmpty && icon.isNotEmpty) {
+        result[id] = icon;
+      }
+    }
+    return result;
+  }
+
   /// Batch-fetches the currently airing program for each channel in [epgChannelIds].
   Future<Map<String, EpgProgram>> getCurrentPrograms({
     required int subscriptionId,
@@ -519,17 +558,23 @@ class AppDatabase {
     final ids = epgChannelIds.where((e) => e.isNotEmpty).toSet().toList();
     if (ids.isEmpty) return {};
     final nowMs = (nowUtc ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
-    final placeholders = List.filled(ids.length, '?').join(',');
-    final rows = await _db.rawQuery(
-      'SELECT * FROM epg_programs '
-      'WHERE subscription_id = ? AND epg_channel_id IN ($placeholders) '
-      'AND start_ms <= ? AND end_ms > ?',
-      [subscriptionId, ...ids, nowMs, nowMs],
-    );
     final result = <String, EpgProgram>{};
-    for (final row in rows) {
-      final prog = EpgProgram.fromDbMap(row);
-      result[prog.epgChannelId] = prog;
+    const chunkSize = 400;
+    for (var i = 0; i < ids.length; i += chunkSize) {
+      final end = (i + chunkSize < ids.length) ? i + chunkSize : ids.length;
+      final chunk = ids.sublist(i, end);
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await _db.rawQuery(
+        'SELECT * FROM epg_programs '
+        'WHERE subscription_id = ? AND epg_channel_id IN ($placeholders) '
+        'AND start_ms <= ? AND end_ms > ? '
+        'ORDER BY start_ms ASC',
+        [subscriptionId, ...chunk, nowMs, nowMs],
+      );
+      for (final row in rows) {
+        final prog = EpgProgram.fromDbMap(row);
+        result[prog.epgChannelId] = prog;
+      }
     }
     return result;
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../core/epg/epg_sync_service.dart';
+import '../../core/epg/streaming_xmltv_parser.dart';
 import '../../core/fixtures/beijing_unicom_demo_data.dart';
 import '../../core/models/channel.dart';
 import '../../core/models/epg_program.dart';
@@ -53,6 +54,8 @@ class SubscriptionRepository {
     bool syncEpg = true,
     int epgRetentionDays = 8,
     bool mergeQualityVariants = true,
+    bool allowBuiltinEpgFallback = true,
+    List<String>? builtinEpgFallbackUrls,
     void Function(String warning)? onEpgWarning,
   }) async {
     if (subscription.isDemo || subscription.url.startsWith('demo://')) {
@@ -110,18 +113,25 @@ class SubscriptionRepository {
       detectedUserAgent: effectiveUa,
     );
 
-    if (syncEpg && effectiveEpgUrl.isNotEmpty) {
-      final adapter = RegionRegistry.byId(subscription.regionId);
-      try {
-        await epgSyncService.syncFromUrl(
-          subscriptionId: subId,
-          url: effectiveEpgUrl,
-          adapter: adapter,
-          userAgent: effectiveUa,
-          retentionDays: epgRetentionDays,
-        );
-      } catch (e) {
-        onEpgWarning?.call('频道已同步，但节目单加载失败：$e');
+    if (syncEpg) {
+      final candidateUrls = <String>[
+        if (effectiveEpgUrl.isNotEmpty) effectiveEpgUrl,
+        if (effectiveEpgUrl.isEmpty && allowBuiltinEpgFallback)
+          ...(builtinEpgFallbackUrls ?? EpgSyncService.defaultPublicEpgUrls),
+      ];
+      if (candidateUrls.isNotEmpty) {
+        final adapter = RegionRegistry.byId(subscription.regionId);
+        try {
+          await epgSyncService.syncWithFallbacks(
+            subscriptionId: subId,
+            candidateUrls: candidateUrls,
+            adapter: adapter,
+            userAgent: effectiveUa,
+            retentionDays: epgRetentionDays,
+          );
+        } catch (e) {
+          onEpgWarning?.call('频道已同步，但节目单加载失败：$e');
+        }
       }
     }
 
@@ -223,16 +233,68 @@ class SubscriptionRepository {
   Future<List<String>> getGroups(int subscriptionId) =>
       db.getGroups(subscriptionId);
 
+  /// Refreshes only EPG data for [subscription] without replacing channels.
+  Future<XmltvParseSummary> syncEpgOnly(
+    Subscription subscription, {
+    int epgRetentionDays = 8,
+    bool allowBuiltinEpgFallback = true,
+    List<String>? builtinEpgFallbackUrls,
+  }) async {
+    final subId = subscription.id;
+    if (subId == null) {
+      return const XmltvParseSummary(
+        channelCount: 0,
+        programCount: 0,
+        skippedOutOfWindowCount: 0,
+      );
+    }
+    final adapter = RegionRegistry.byId(subscription.regionId);
+    if (subscription.isDemo || subscription.url.startsWith('demo://')) {
+      return epgSyncService.syncFromXmlString(
+        subscriptionId: subId,
+        xmlContent: BeijingUnicomDemoData.generateSampleXmltv(),
+        adapter: adapter,
+        retentionDays: epgRetentionDays,
+      );
+    }
+    final explicitUrl = subscription.epgUrl.trim();
+    final candidateUrls = <String>[
+      if (explicitUrl.isNotEmpty) explicitUrl,
+      if (explicitUrl.isEmpty && allowBuiltinEpgFallback)
+        ...(builtinEpgFallbackUrls ?? EpgSyncService.defaultPublicEpgUrls),
+    ];
+    if (candidateUrls.isEmpty) {
+      return const XmltvParseSummary(
+        channelCount: 0,
+        programCount: 0,
+        skippedOutOfWindowCount: 0,
+      );
+    }
+    return epgSyncService.syncWithFallbacks(
+      subscriptionId: subId,
+      candidateUrls: candidateUrls,
+      adapter: adapter,
+      userAgent: subscription.userAgent.trim(),
+      retentionDays: epgRetentionDays,
+    );
+  }
+
   Future<void> toggleFavorite(Channel channel) async {
     if (channel.id == null) return;
     await db.setChannelFavorite(channel.id!, !channel.isFavorite);
   }
+
+  Future<void> setChannelFavorite(int channelId, bool isFavorite) =>
+      db.setChannelFavorite(channelId, isFavorite);
 
   Future<void> setPreferredSource(int channelId, int sourceIndex) =>
       db.setPreferredSourceIndex(channelId, sourceIndex);
 
   Future<Map<int, String>> getMatchedEpgIds(int subscriptionId) =>
       db.getMatchedEpgIds(subscriptionId);
+
+  Future<Map<String, String>> getEpgChannelIcons(int subscriptionId) =>
+      db.getEpgChannelIcons(subscriptionId);
 
   Future<Map<String, EpgProgram>> getCurrentPrograms(
     int subscriptionId,

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show Color;
 
+import '../../core/logos/channel_logo_resolver.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/models/app_version_info.dart';
 import '../../core/models/channel.dart';
@@ -72,12 +73,16 @@ class AppController extends ChangeNotifier {
   Channel? _previousChannel;
   Map<String, int> _groupCounts = {};
   Map<int, String> _matchedEpgIds = {};
+  Map<String, String> _epgChannelIcons = {};
   Map<String, EpgProgram> _currentPrograms = {};
 
   Channel? _guideChannel;
   DateTime _selectedEpgDate = _todayLocal();
   List<EpgProgram> _selectedChannelPrograms = [];
   bool _isLoadingDayEpg = false;
+  bool _isSyncingEpg = false;
+  DateTime? _lastCurrentProgramsFetchUtc;
+  bool _refreshingCurrentPrograms = false;
   int _epgProgramCount = 0;
   String _lastMediaNotificationSig = '';
   bool _disposed = false;
@@ -117,6 +122,7 @@ class AppController extends ChangeNotifier {
   DateTime get selectedEpgDate => _selectedEpgDate;
   List<EpgProgram> get selectedChannelPrograms => _selectedChannelPrograms;
   bool get isLoadingDayEpg => _isLoadingDayEpg;
+  bool get isSyncingEpg => _isSyncingEpg;
   int get epgProgramCount => _epgProgramCount;
 
   /// Generates 8 selectable local days with today and yesterday immediately visible.
@@ -181,8 +187,9 @@ class AppController extends ChangeNotifier {
     final subtitle = epgTitle.isNotEmpty
         ? epgTitle
         : (quality.isNotEmpty ? '直播中 · $quality' : 'LanTV 局域网直播');
+    final logoUrl = primaryLogoUrlFor(ch);
     final sig =
-        '${ch.id}|${ch.name}|$subtitle|$quality|${ch.logoUrl}|${engine.isPlaying}|${engine.isBuffering}';
+        '${ch.id}|${ch.name}|$subtitle|$quality|$logoUrl|${engine.isPlaying}|${engine.isBuffering}';
     if (sig == _lastMediaNotificationSig) return;
     _lastMediaNotificationSig = sig;
 
@@ -194,7 +201,7 @@ class AppController extends ChangeNotifier {
         title: ch.name,
         subtitle: subtitle,
         quality: quality,
-        logoUrl: ch.logoUrl,
+        logoUrl: logoUrl,
         isPlaying: engine.isPlaying,
         isBuffering: engine.isBuffering,
       ),
@@ -254,6 +261,11 @@ class AppController extends ChangeNotifier {
       }
       if (!active.isDemo) {
         unawaited(probeActiveServer());
+        if ((_epgProgramCount == 0 || _currentPrograms.isEmpty) &&
+            (active.epgUrl.trim().isNotEmpty ||
+                _settings.enableBuiltinEpgFallback)) {
+          unawaited(refreshEpg().catchError((_) {}));
+        }
       }
     }
   }
@@ -325,7 +337,9 @@ class AppController extends ChangeNotifier {
       _recentChannels = [];
       _groupCounts = {};
       _matchedEpgIds = {};
+      _epgChannelIcons = {};
       _currentPrograms = {};
+      _lastCurrentProgramsFetchUtc = null;
       _selectedChannelPrograms = [];
       _guideChannel = null;
       _epgProgramCount = 0;
@@ -336,11 +350,29 @@ class AppController extends ChangeNotifier {
     _groups = await subscriptionRepo.getGroups(subId);
     _allChannels = await subscriptionRepo.getChannels(subId);
     _matchedEpgIds = await subscriptionRepo.getMatchedEpgIds(subId);
+    _epgChannelIcons = await subscriptionRepo.getEpgChannelIcons(subId);
     _epgProgramCount = await subscriptionRepo.getEpgCount(subId);
     _currentPrograms = await subscriptionRepo.getCurrentPrograms(
       subId,
       _matchedEpgIds.values,
     );
+    _lastCurrentProgramsFetchUtc = DateTime.now().toUtc();
+    final activeCh = playback.currentChannel;
+    if (activeCh != null && _allChannels.isNotEmpty) {
+      Channel? refreshed;
+      if (activeCh.id != null) {
+        final byId = _allChannels.where((c) => c.id == activeCh.id);
+        if (byId.isNotEmpty) refreshed = byId.first;
+      }
+      if (refreshed == null) {
+        final byKey =
+            _allChannels.where((c) => c.stableKey == activeCh.stableKey);
+        if (byKey.isNotEmpty) refreshed = byKey.first;
+      }
+      if (refreshed != null) {
+        playback.syncChannelMetadata(refreshed);
+      }
+    }
     await _reloadRecentChannels(subId);
     _recomputeGroupCounts();
     _applyChannelFilter();
@@ -420,7 +452,126 @@ class AppController extends ChangeNotifier {
     if (channel.id == null) return null;
     final epgId = _matchedEpgIds[channel.id!];
     if (epgId == null) return null;
-    return _currentPrograms[epgId];
+    final prog = _currentPrograms[epgId];
+    if (prog == null) return null;
+    final nowUtc = DateTime.now().toUtc();
+    if (prog.statusAt(nowUtc) != ProgramStatus.live) {
+      unawaited(refreshCurrentProgramsIfNeeded(force: true));
+      return null;
+    }
+    return prog;
+  }
+
+  /// Returns the XMLTV `<icon src>` URL matched to [channel], if any.
+  String epgIconFor(Channel channel) {
+    if (channel.id == null) return '';
+    final epgId = _matchedEpgIds[channel.id!];
+    if (epgId == null || epgId.isEmpty) return '';
+    return _epgChannelIcons[epgId] ?? '';
+  }
+
+  /// Returns the highest-priority resolved logo URL for [channel], or `''`.
+  String primaryLogoUrlFor(Channel channel) {
+    final candidates = ChannelLogoResolver.resolveCandidates(
+      name: channel.name,
+      primaryLogoUrl: channel.logoUrl,
+      epgIconUrl: epgIconFor(channel),
+    );
+    return candidates.isNotEmpty ? candidates.first : '';
+  }
+
+  /// Re-queries currently airing EPG rows when cached entries expire or age out.
+  Future<void> refreshCurrentProgramsIfNeeded({bool force = false}) async {
+    if (_disposed || _refreshingCurrentPrograms) return;
+    final active = _activeSubscription;
+    if (active == null || active.id == null || _matchedEpgIds.isEmpty) return;
+
+    final nowUtc = DateTime.now().toUtc();
+    if (!force) {
+      final hasExpired = _currentPrograms.values
+          .any((p) => !nowUtc.isBefore(p.endUtc));
+      final stale = _lastCurrentProgramsFetchUtc == null ||
+          nowUtc.difference(_lastCurrentProgramsFetchUtc!) >=
+              const Duration(seconds: 55);
+      final missing = _currentPrograms.isEmpty && _epgProgramCount > 0;
+      if (!hasExpired && !stale && !missing) return;
+    }
+
+    _refreshingCurrentPrograms = true;
+    try {
+      final subId = active.id!;
+      final next = await subscriptionRepo.getCurrentPrograms(
+        subId,
+        _matchedEpgIds.values,
+        nowUtc: nowUtc,
+      );
+      _lastCurrentProgramsFetchUtc = nowUtc;
+      final changed = _didProgramsChange(_currentPrograms, next);
+      _currentPrograms = next;
+      if (changed) {
+        _syncMediaNotification();
+        if (!_disposed) notifyListeners();
+      }
+    } finally {
+      _refreshingCurrentPrograms = false;
+    }
+  }
+
+  bool _didProgramsChange(
+    Map<String, EpgProgram> prev,
+    Map<String, EpgProgram> next,
+  ) {
+    if (prev.length != next.length) return true;
+    for (final entry in next.entries) {
+      final old = prev[entry.key];
+      if (old == null ||
+          old.title != entry.value.title ||
+          old.startUtc != entry.value.startUtc ||
+          old.endUtc != entry.value.endUtc) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Refreshes only the XMLTV EPG for the active subscription.
+  Future<void> refreshEpg({bool force = false}) async {
+    final active = _activeSubscription;
+    if (_disposed || active == null || active.id == null) return;
+    if (_isSyncingEpg) return;
+    if (!force &&
+        !active.isDemo &&
+        active.epgUrl.trim().isEmpty &&
+        !_settings.enableBuiltinEpgFallback) {
+      return;
+    }
+
+    final subId = active.id!;
+    _isSyncingEpg = true;
+    _epgWarning = '';
+    notifyListeners();
+    try {
+      await subscriptionRepo.syncEpgOnly(
+        active,
+        epgRetentionDays: _settings.epgRetentionDays,
+        allowBuiltinEpgFallback: _settings.enableBuiltinEpgFallback,
+      );
+      _matchedEpgIds = await subscriptionRepo.getMatchedEpgIds(subId);
+      _epgChannelIcons = await subscriptionRepo.getEpgChannelIcons(subId);
+      _epgProgramCount = await subscriptionRepo.getEpgCount(subId);
+      _currentPrograms = await subscriptionRepo.getCurrentPrograms(
+        subId,
+        _matchedEpgIds.values,
+      );
+      _lastCurrentProgramsFetchUtc = DateTime.now().toUtc();
+      await _loadSelectedChannelDayEpg();
+      _syncMediaNotification();
+    } catch (e) {
+      _epgWarning = '节目单加载失败：$e';
+    } finally {
+      _isSyncingEpg = false;
+      if (!_disposed) notifyListeners();
+    }
   }
 
   String? matchedEpgIdFor(Channel channel) {
@@ -539,15 +690,32 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> toggleFavorite(Channel channel) async {
-    await subscriptionRepo.toggleFavorite(channel);
-    final idx = _allChannels.indexWhere((c) => c.id == channel.id);
-    if (idx >= 0) {
-      final updated = channel.copyWith(isFavorite: !channel.isFavorite);
-      _allChannels[idx] = updated;
-      _recomputeGroupCounts();
-      _applyChannelFilter();
-      notifyListeners();
+    final idx = channel.id != null
+        ? _allChannels.indexWhere((c) => c.id == channel.id)
+        : -1;
+    final canonical = idx >= 0 ? _allChannels[idx] : channel;
+    final nextFav = !canonical.isFavorite;
+    if (canonical.id != null) {
+      await subscriptionRepo.setChannelFavorite(canonical.id!, nextFav);
     }
+    final updated = canonical.copyWith(isFavorite: nextFav);
+    if (idx >= 0) {
+      _allChannels[idx] = updated;
+    }
+    final recentIdx = _recentChannels.indexWhere((c) => c.id == updated.id);
+    if (recentIdx >= 0) {
+      _recentChannels[recentIdx] = updated;
+    }
+    if (_previousChannel?.id != null && _previousChannel!.id == updated.id) {
+      _previousChannel = updated;
+    }
+    if (_guideChannel?.id != null && _guideChannel!.id == updated.id) {
+      _guideChannel = updated;
+    }
+    playback.syncChannelMetadata(updated);
+    _recomputeGroupCounts();
+    _applyChannelFilter();
+    notifyListeners();
   }
 
   /// Ensures [channel] is present in [filteredChannels] when opening a
@@ -636,6 +804,7 @@ class AppController extends ChangeNotifier {
           saved,
           epgRetentionDays: _settings.epgRetentionDays,
           mergeQualityVariants: _settings.mergeQualityVariants,
+          allowBuiltinEpgFallback: _settings.enableBuiltinEpgFallback,
           onEpgWarning: (w) => _epgWarning = w,
         );
       }

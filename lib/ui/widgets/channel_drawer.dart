@@ -343,6 +343,7 @@ class ChannelDrawer extends StatelessWidget {
                     ChannelLogo(
                       name: ch.name,
                       logoUrl: ch.logoUrl,
+                      epgIconUrl: controller.epgIconFor(ch),
                       width: 46,
                       height: 32,
                     ),

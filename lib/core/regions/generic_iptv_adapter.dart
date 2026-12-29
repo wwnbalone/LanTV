@@ -188,8 +188,12 @@ class GenericIptvAdapter extends RegionAdapter {
   String normalizeChannelNameForEpg(String name) {
     var s = name.toUpperCase().trim();
     s = s.replaceAll(RegExp(r'[\s\-_·•()（）\[\]【】]'), '');
+    final cctvUhd = RegExp(r'^CCTV([48])K').firstMatch(s);
+    if (cctvUhd != null) {
+      return 'CCTV${cctvUhd.group(1)}K';
+    }
     // Strip compound quality/route tokens before generic tokens so e.g. `4K SDR`
-    // does not leave a stray `R` after stripping `SD`.
+    // does not leave a stray `R` after stripping `SD`, and `超高清` does not leave `超`.
     s = s.replaceAll(
       RegExp(
         r'(HDR10\+?|HDR|SDR|4320P|2160P|1440P|1080P\d*|1080I\d*|720P\d*|576[PI]\d*|线路\d+|源\d+)',
@@ -197,7 +201,7 @@ class GenericIptvAdapter extends RegionAdapter {
       '',
     );
     s = s.replaceAll(
-      RegExp(r'(ULTRAHD|UHD|FHD|HD|SD|4K|8K|50FPS|25FPS|高清|超清|标清|测试)'),
+      RegExp(r'(ULTRAHD|UHD|FHD|HD|SD|4K|8K|50FPS|25FPS|超高清|高清|超清|标清|测试)'),
       '',
     );
     return s;

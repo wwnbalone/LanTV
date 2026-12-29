@@ -1,14 +1,20 @@
+import 'dart:collection';
+
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/logos/channel_logo_resolver.dart';
 import '../theme/app_theme.dart';
 
-/// Memory-capped channel logo (`cacheWidth: 96, cacheHeight: 64`) with clean
-/// borderless Material 3 tonal monogram fallback.
-class ChannelLogo extends StatelessWidget {
+/// Memory-capped channel logo (`cacheWidth: 128`) that resolves candidate URLs
+/// across playlist `tvg-logo`, XMLTV `<icon src>`, and built-in mirrors, with
+/// a clean borderless Material 3 tonal monogram fallback.
+class ChannelLogo extends StatefulWidget {
   const ChannelLogo({
     super.key,
     required this.name,
     this.logoUrl = '',
+    this.epgIconUrl = '',
+    this.enableBuiltinFallback = true,
     this.width = 40,
     this.height = 30,
     this.borderRadius = 8,
@@ -16,38 +22,124 @@ class ChannelLogo extends StatelessWidget {
 
   final String name;
   final String logoUrl;
+  final String epgIconUrl;
+  final bool enableBuiltinFallback;
   final double width;
   final double height;
   final double borderRadius;
 
+  static const int _maxFailedCacheSize = 600;
+  static final LinkedHashSet<String> _failedUrls = LinkedHashSet<String>();
+
+  @visibleForTesting
+  static void clearFailedCache() => _failedUrls.clear();
+
+  static void _markFailed(String url) {
+    if (_failedUrls.contains(url)) return;
+    if (_failedUrls.length >= _maxFailedCacheSize) {
+      _failedUrls.remove(_failedUrls.first);
+    }
+    _failedUrls.add(url);
+  }
+
+  @override
+  State<ChannelLogo> createState() => _ChannelLogoState();
+}
+
+class _ChannelLogoState extends State<ChannelLogo> {
+  late List<String> _candidates;
+  String? _scheduledFailureUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildCandidates();
+  }
+
+  @override
+  void didUpdateWidget(covariant ChannelLogo oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.name != widget.name ||
+        oldWidget.logoUrl != widget.logoUrl ||
+        oldWidget.epgIconUrl != widget.epgIconUrl ||
+        oldWidget.enableBuiltinFallback != widget.enableBuiltinFallback) {
+      _rebuildCandidates();
+    }
+  }
+
+  void _rebuildCandidates() {
+    _candidates = ChannelLogoResolver.resolveCandidates(
+      name: widget.name,
+      primaryLogoUrl: widget.logoUrl,
+      epgIconUrl: widget.epgIconUrl,
+      enableBuiltinFallback: widget.enableBuiltinFallback,
+    );
+    _scheduledFailureUrl = null;
+  }
+
+  String? _nextAvailableUrl() {
+    for (final url in _candidates) {
+      if (!ChannelLogo._failedUrls.contains(url)) {
+        return url;
+      }
+    }
+    return null;
+  }
+
+  void _handleLoadError(String url) {
+    ChannelLogo._markFailed(url);
+    if (_scheduledFailureUrl == url) return;
+    _scheduledFailureUrl = url;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _scheduledFailureUrl = null;
+        setState(() {});
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final fallback = _Monogram(
-      name: name,
-      width: width,
-      height: height,
-      borderRadius: borderRadius,
+      name: widget.name,
+      width: widget.width,
+      height: widget.height,
+      borderRadius: widget.borderRadius,
     );
-    if (logoUrl.trim().isEmpty) return fallback;
+    final url = _nextAvailableUrl();
+    if (url == null) return fallback;
 
     final c = AppTheme.colorsOf(context);
-    return Container(
-      width: width,
-      height: height,
-      decoration: BoxDecoration(
-        color: c.isDark ? Colors.white.withValues(alpha: 0.92) : Colors.white,
-        borderRadius: BorderRadius.circular(borderRadius),
-      ),
-      clipBehavior: Clip.antiAlias,
-      padding: const EdgeInsets.all(2),
-      child: Image.network(
-        logoUrl.trim(),
-        fit: BoxFit.contain,
-        cacheWidth: 96,
-        cacheHeight: 64,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => fallback,
-      ),
+    return Image.network(
+      url,
+      key: ValueKey(url),
+      width: widget.width,
+      height: widget.height,
+      fit: BoxFit.contain,
+      cacheWidth: 128,
+      gaplessPlayback: true,
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (wasSynchronouslyLoaded || frame != null) {
+          return Container(
+            width: widget.width,
+            height: widget.height,
+            decoration: BoxDecoration(
+              color: c.isDark
+                  ? Colors.white.withValues(alpha: 0.92)
+                  : Colors.white,
+              borderRadius: BorderRadius.circular(widget.borderRadius),
+            ),
+            clipBehavior: Clip.antiAlias,
+            padding: const EdgeInsets.all(2),
+            child: child,
+          );
+        }
+        return fallback;
+      },
+      errorBuilder: (_, _, _) {
+        _handleLoadError(url);
+        return fallback;
+      },
     );
   }
 }

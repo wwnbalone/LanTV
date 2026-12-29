@@ -169,6 +169,7 @@ class PlayerOsdOverlay extends StatelessWidget {
                     ChannelLogo(
                       name: ch.name,
                       logoUrl: ch.logoUrl,
+                      epgIconUrl: appController.epgIconFor(ch),
                       width: 54,
                       height: 38,
                     ),

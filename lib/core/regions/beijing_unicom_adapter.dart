@@ -44,22 +44,67 @@ class BeijingUnicomAdapter extends GenericIptvAdapter {
     'BTV北京': '北京卫视',
     'BRTV北京': '北京卫视',
     'BRTV文艺': 'BTV文艺',
-    'BRTV科教': 'BTV科教',
+    '北京文艺': 'BTV文艺',
+    'BRTV科教': 'BTV纪实科教',
+    'BTV科教': 'BTV纪实科教',
+    '北京科教': 'BTV纪实科教',
+    '北京纪实': 'BTV纪实科教',
+    '北京纪实科教': 'BTV纪实科教',
     'BRTV影视': 'BTV影视',
+    '北京影视': 'BTV影视',
     'BRTV财经': 'BTV财经',
+    '北京财经': 'BTV财经',
     'BRTV体育休闲': 'BTV体育休闲',
+    'BTV体育': 'BTV体育休闲',
+    '北京体育': 'BTV体育休闲',
+    '北京体育休闲': 'BTV体育休闲',
     'BRTV冬奥纪实': 'BTV纪实科教',
     'BRTV纪实科教': 'BTV纪实科教',
     'BTV冬奥纪实': 'BTV纪实科教',
     'BRTV生活': 'BTV生活',
+    '北京生活': 'BTV生活',
     'BRTV青年': 'BTV青年',
+    '北京青年': 'BTV青年',
     'BRTV新闻': 'BTV新闻',
+    '北京新闻': 'BTV新闻',
+    'BRTV国际频道': 'BTV国际',
+    'BTV国际频道': 'BTV国际',
+    '北京国际': 'BTV国际',
     '北京卡酷少儿': '卡酷少儿',
     'BRTV卡酷少儿': '卡酷少儿',
     'BTV卡酷少儿': '卡酷少儿',
+    '卡酷动画': '卡酷少儿',
+    '北京卡酷动画': '卡酷少儿',
+    'BRTV卡酷动画': '卡酷少儿',
+    'BTV卡酷动画': '卡酷少儿',
     'CCTV5PLUS': 'CCTV5+',
     'CCTV5体育赛事': 'CCTV5+',
     'CCTV体育赛事': 'CCTV5+',
+    'CGTN新闻': 'CGTN',
+    'CGTN英语': 'CGTN',
+    'CGTN主频': 'CGTN',
+    'CGTN记录': 'CGTN纪录',
+    'CGTNDOCUMENTARY': 'CGTN纪录',
+    'CGTN西语': 'CGTN西班牙语',
+    'CGTNES': 'CGTN西班牙语',
+    'CGTNFR': 'CGTN法语',
+    'CGTN阿语': 'CGTN阿拉伯语',
+    'CGTNAR': 'CGTN阿拉伯语',
+    'CGTNRU': 'CGTN俄语',
+    '中国教育1台': 'CETV1',
+    '中国教育1': 'CETV1',
+    '中国教育一套': 'CETV1',
+    '中国教育电视台1套': 'CETV1',
+    '中国教育2台': 'CETV2',
+    '中国教育3台': 'CETV3',
+    '中国教育4台': 'CETV4',
+    '求索记录': '求索纪录',
+    '上海东方卫视': '东方卫视',
+    '内蒙卫视': '内蒙古卫视',
+    '新疆兵团卫视': '兵团卫视',
+    '湖南金鹰纪实': '金鹰纪实',
+    '凤凰中文': '凤凰卫视中文台',
+    '凤凰资讯': '凤凰卫视资讯台',
   };
 
   @override
@@ -287,7 +332,29 @@ class BeijingUnicomAdapter extends GenericIptvAdapter {
 
   @override
   String normalizeChannelNameForEpg(String name) {
+    final compact = name.toUpperCase().trim().replaceAll(
+          RegExp(r'[\s\-_·•()（）\[\]【】]'),
+          '',
+        );
+    final cctvUhd = RegExp(r'^CCTV([48])K').firstMatch(compact);
+    if (cctvUhd != null) {
+      return 'CCTV${cctvUhd.group(1)}K';
+    }
+    if (compact.startsWith('CCTV4EUO') ||
+        compact.contains('CCTV4欧洲') ||
+        (compact.startsWith('CCTV4') && compact.contains('欧洲'))) {
+      return 'CCTV4欧洲';
+    }
+    if (compact.startsWith('CCTV4AME') ||
+        compact.contains('CCTV4美洲') ||
+        (compact.startsWith('CCTV4') && compact.contains('美洲'))) {
+      return 'CCTV4美洲';
+    }
+
     var s = super.normalizeChannelNameForEpg(name);
+    if (s == 'CCTV4K' || s == 'CCTV8K') {
+      return s;
+    }
 
     // Strip common Beijing Unicom suffixes such as 综合/财经/综艺 only after CCTV handling.
     final centralMatch =
@@ -309,7 +376,7 @@ class BeijingUnicomAdapter extends GenericIptvAdapter {
       return 'CCTV${cctvPlus.group(1)}';
     }
 
-    // Normalize BRTV / BTV aliases
+    // Normalize BRTV / BTV and common Chinese IPTV aliases
     for (final entry in _beijingAliases.entries) {
       if (s == entry.key) return entry.value;
     }

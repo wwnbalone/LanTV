@@ -7,6 +7,8 @@ import '../../core/models/channel.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 import 'app_brand_logo.dart';
+import 'channel_logo.dart';
+import 'epg_catchup_drawer.dart';
 import 'focusable_card.dart';
 import 'quality_badge.dart';
 import 'quality_switcher_sheet.dart';
@@ -46,6 +48,7 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
   static const double _tvChannelItemExtent = 68.0;
 
   bool _drawerOpen = false;
+  bool _epgDrawerOpen = false;
   bool _showQualityOverlay = false;
   bool _bannerVisible = true;
   String _toastMessage = '';
@@ -110,9 +113,22 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
     }
     setState(() {
       _showQualityOverlay = false;
+      _epgDrawerOpen = false;
       _drawerOpen = true;
     });
     _scrollDrawerToActive();
+  }
+
+  void _toggleEpgDrawer() {
+    final ch = widget.app.playback.currentChannel;
+    if (ch != null) {
+      unawaited(widget.app.selectGuideChannel(ch));
+    }
+    setState(() {
+      _showQualityOverlay = false;
+      _drawerOpen = false;
+      _epgDrawerOpen = !_epgDrawerOpen;
+    });
   }
 
   void _scrollDrawerToActive() {
@@ -210,6 +226,10 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
         setState(() => _showQualityOverlay = false);
         return KeyEventResult.handled;
       }
+      if (_epgDrawerOpen) {
+        setState(() => _epgDrawerOpen = false);
+        return KeyEventResult.handled;
+      }
       if (_drawerOpen) {
         setState(() => _drawerOpen = false);
         return KeyEventResult.handled;
@@ -228,6 +248,11 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
 
     if (key == LogicalKeyboardKey.keyQ) {
       setState(() => _showQualityOverlay = !_showQualityOverlay);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyE || key == LogicalKeyboardKey.info) {
+      _toggleEpgDrawer();
       return KeyEventResult.handled;
     }
 
@@ -256,7 +281,7 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
     }
 
     // When drawer is closed, D-Pad maps directly to classic TV remote controls.
-    if (!_drawerOpen && !_showQualityOverlay) {
+    if (!_drawerOpen && !_epgDrawerOpen && !_showQualityOverlay) {
       if (key == LogicalKeyboardKey.arrowUp) {
         unawaited(widget.app.playRelativeChannel(-1));
         _showBannerTemporarily();
@@ -411,7 +436,10 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                   ),
                 ),
 
-              if (ch == null && !_drawerOpen && !_showQualityOverlay)
+              if (ch == null &&
+                  !_drawerOpen &&
+                  !_epgDrawerOpen &&
+                  !_showQualityOverlay)
                 Center(
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -464,12 +492,12 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                 ),
 
               // Minimal bottom-left channel banner (my-tv-0)
-              if (_bannerVisible && !_drawerOpen && ch != null)
+              if (_bannerVisible && !_drawerOpen && !_epgDrawerOpen && ch != null)
                 Positioned(
                   left: 28,
                   bottom: 28,
                   child: Container(
-                    constraints: const BoxConstraints(maxWidth: 520),
+                    constraints: const BoxConstraints(maxWidth: 540),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 22,
                       vertical: 16,
@@ -481,6 +509,15 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        ChannelLogo(
+                          name: ch.name,
+                          logoUrl: ch.logoUrl,
+                          epgIconUrl: app.epgIconFor(ch),
+                          width: 48,
+                          height: 36,
+                          borderRadius: 9,
+                        ),
+                        const SizedBox(width: 14),
                         Text(
                           ch.channelNumber.toString().padLeft(2, '0'),
                           style: TextStyle(
@@ -563,6 +600,35 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
               // OK-key dual-pane Expressive TV drawer
               if (_drawerOpen) _buildDualPaneDrawer(context, ch),
 
+              // Right-side EPG overlay (`E` / `Info` / drawer button)
+              if (_epgDrawerOpen)
+                Positioned(
+                  top: 24,
+                  bottom: 24,
+                  right: 24,
+                  child: Container(
+                    width: 380,
+                    decoration: BoxDecoration(
+                      color: AppTheme.darkColors.overlay,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: EpgCatchupDrawer(
+                      controller: app,
+                      isEmbedded: true,
+                      darkOverlay: true,
+                      onConfigureEpg: widget.onOpenSubscriptions,
+                      onClose: () {
+                        setState(() => _epgDrawerOpen = false);
+                        _focusNode.requestFocus();
+                      },
+                    ),
+                  ),
+                ),
+
               if (_showQualityOverlay)
                 Positioned.fill(
                   child: QualitySwitcherOverlay(
@@ -619,6 +685,37 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                     ),
                   ),
                   const Spacer(),
+                  FocusableCard(
+                    tvInvertedFocus: false,
+                    borderRadius: 10,
+                    backgroundColor: Colors.white.withValues(alpha: 0.10),
+                    borderColor: Colors.white.withValues(alpha: 0.16),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    onPressed: _toggleEpgDrawer,
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.event_note_rounded,
+                          size: 14,
+                          color: Colors.white,
+                        ),
+                        SizedBox(width: 5),
+                        Text(
+                          '节目单',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   if ((activeChannel?.sources.length ?? 0) > 1) ...[
                     FocusableCard(
                       tvInvertedFocus: false,
@@ -751,9 +848,9 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                         final ch = app.filteredChannels[idx];
                         final isActive = ch.id == activeChannel?.id;
                         final epg = app.currentProgramFor(ch);
-                        final q = ch.sources.isNotEmpty
-                            ? ch.sources.first.displayTag
-                            : '';
+                        final q = isActive
+                            ? (app.playback.activeSource?.displayTag ?? '')
+                            : (ch.primarySource?.displayTag ?? '');
 
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 4),
@@ -788,6 +885,15 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                             },
                             child: Row(
                               children: [
+                                ChannelLogo(
+                                  name: ch.name,
+                                  logoUrl: ch.logoUrl,
+                                  epgIconUrl: app.epgIconFor(ch),
+                                  width: 34,
+                                  height: 26,
+                                  borderRadius: 7,
+                                ),
+                                const SizedBox(width: 9),
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment:
@@ -821,6 +927,16 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                                     ],
                                   ),
                                 ),
+                                if (ch.isFavorite) ...[
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    Icons.star_rounded,
+                                    size: 14,
+                                    color: isActive
+                                        ? const Color(0xFF111317)
+                                        : AppTheme.darkColors.uhdGold,
+                                  ),
+                                ],
                                 if (q.isNotEmpty) ...[
                                   const SizedBox(width: 8),
                                   Text(

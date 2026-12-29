@@ -50,6 +50,7 @@ class AppSettings {
     this.tvModeOverride,
     this.epgRefreshHours = 12,
     this.epgRetentionDays = 8,
+    this.enableBuiltinEpgFallback = true,
     this.defaultRegionId = 'beijing_unicom',
     this.defaultVolume = 100.0,
     this.resumeLastChannel = true,
@@ -70,6 +71,7 @@ class AppSettings {
   final bool? tvModeOverride;
   final int epgRefreshHours;
   final int epgRetentionDays;
+  final bool enableBuiltinEpgFallback;
   final String defaultRegionId;
   final double defaultVolume;
   final bool resumeLastChannel;
@@ -91,6 +93,7 @@ class AppSettings {
     bool clearTvModeOverride = false,
     int? epgRefreshHours,
     int? epgRetentionDays,
+    bool? enableBuiltinEpgFallback,
     String? defaultRegionId,
     double? defaultVolume,
     bool? resumeLastChannel,
@@ -112,6 +115,8 @@ class AppSettings {
           clearTvModeOverride ? null : (tvModeOverride ?? this.tvModeOverride),
       epgRefreshHours: epgRefreshHours ?? this.epgRefreshHours,
       epgRetentionDays: epgRetentionDays ?? this.epgRetentionDays,
+      enableBuiltinEpgFallback:
+          enableBuiltinEpgFallback ?? this.enableBuiltinEpgFallback,
       defaultRegionId: defaultRegionId ?? this.defaultRegionId,
       defaultVolume: defaultVolume ?? this.defaultVolume,
       resumeLastChannel: resumeLastChannel ?? this.resumeLastChannel,
@@ -134,6 +139,7 @@ class AppSettings {
         'tvModeOverride': tvModeOverride,
         'epgRefreshHours': epgRefreshHours,
         'epgRetentionDays': epgRetentionDays,
+        'enableBuiltinEpgFallback': enableBuiltinEpgFallback,
         'defaultRegionId': defaultRegionId,
         'defaultVolume': defaultVolume,
         'resumeLastChannel': resumeLastChannel,
@@ -159,6 +165,8 @@ class AppSettings {
       tvModeOverride: map['tvModeOverride'] as bool?,
       epgRefreshHours: (map['epgRefreshHours'] as int?) ?? 12,
       epgRetentionDays: (map['epgRetentionDays'] as int?) ?? 8,
+      enableBuiltinEpgFallback:
+          (map['enableBuiltinEpgFallback'] as bool?) ?? true,
       defaultRegionId: (map['defaultRegionId'] as String?) ?? 'beijing_unicom',
       defaultVolume: (map['defaultVolume'] as num?)?.toDouble() ?? 100.0,
       resumeLastChannel: (map['resumeLastChannel'] as bool?) ?? true,

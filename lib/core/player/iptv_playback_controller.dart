@@ -121,6 +121,15 @@ class IptvPlaybackController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Syncs updated channel metadata (e.g. `isFavorite`, `preferredSourceIndex`,
+  /// refreshed logo/group) into the currently playing channel without interrupting playback.
+  void syncChannelMetadata(Channel updated) {
+    if (_currentChannel?.id != null && _currentChannel!.id == updated.id) {
+      _currentChannel = updated;
+      notifyListeners();
+    }
+  }
+
   void updateSettings(AppSettings settings) {
     final ratioChanged = settings.defaultAspectRatio != _settings.defaultAspectRatio;
     _settings = settings;
