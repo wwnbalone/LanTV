@@ -12,6 +12,7 @@ import '../../core/regions/region_registry.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/focusable_card.dart';
+import '../widgets/frosted_surface.dart';
 import '../widgets/quality_badge.dart';
 import '../widgets/source_editor_sheet.dart';
 
@@ -229,13 +230,9 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
 
                   if (_scanMessage.isNotEmpty || _discovered.isNotEmpty) ...[
                     const SizedBox(height: 14),
-                    Container(
+                    GlassCard(
+                      borderRadius: 18,
                       padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: c.surfaceLow,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: c.outlineVariant),
-                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -552,12 +549,9 @@ class _ActiveServerCard extends StatelessWidget {
                     : '连接异常';
 
     final c = AppTheme.colorsOf(context);
-    return Container(
+    return GlassCard(
+      borderRadius: 18,
       padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: c.surfaceLow,
-        borderRadius: BorderRadius.circular(16),
-      ),
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -656,9 +650,11 @@ class _QuickPresetCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
+    final glass = AppTheme.glassOf(context);
     return FocusableCard(
-      backgroundColor: c.surfaceLow,
-      borderRadius: 16,
+      backgroundColor: glass.surfaceGlass,
+      borderColor: glass.hairline,
+      borderRadius: 18,
       padding: const EdgeInsets.all(16),
       onPressed: onTap,
       child: Row(
@@ -730,6 +726,7 @@ class _SavedSubscriptionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
+    final glass = AppTheme.glassOf(context);
     final region = RegionRegistry.byId(subscription.regionId);
     final syncedAt = subscription.lastSyncedAt?.toLocal();
     final syncText = syncedAt == null
@@ -738,9 +735,10 @@ class _SavedSubscriptionCard extends StatelessWidget {
 
     return FocusableCard(
       isSelected: subscription.isActive,
-      backgroundColor: c.surfaceLow,
+      backgroundColor: glass.surfaceGlass,
+      borderColor: subscription.isActive ? null : glass.hairline,
       selectedColor: c.primaryContainer,
-      borderRadius: 16,
+      borderRadius: 18,
       enableScale: false,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       onPressed: onActivate,

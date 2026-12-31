@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/channel.dart';
 import '../state/app_controller.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 import 'channel_logo.dart';
+import 'frosted_surface.dart';
 
 /// IPTVnator-inspired global Command Palette (`Ctrl+K` / `/`) for instant
 /// keyboard-driven channel search and zapping.
@@ -72,6 +74,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
   @override
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
+    final glass = AppTheme.glassOf(context);
     final items = _matchedChannels();
     final safeIdx = items.isEmpty ? 0 : _selectedIndex.clamp(0, items.length - 1);
 
@@ -79,7 +82,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
       behavior: HitTestBehavior.opaque,
       onTap: widget.onClose,
       child: ColoredBox(
-        color: Colors.black.withValues(alpha: 0.45),
+        color: glass.overlayScrim,
         child: Align(
           alignment: const Alignment(0, -0.45),
           child: GestureDetector(
@@ -117,26 +120,23 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                 }
                 return KeyEventResult.ignored;
               },
-              child: Container(
-                width: 520,
-                constraints: const BoxConstraints(maxHeight: 420),
-                margin: const EdgeInsets.symmetric(horizontal: 20),
-                decoration: BoxDecoration(
-                  color: c.surfaceLow,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: c.outlineVariant),
-                  boxShadow: const [
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: FrostedSurface(
+                  width: 520,
+                  constraints: const BoxConstraints(maxHeight: 440),
+                  borderRadius: BorderRadius.circular(22),
+                  blurSigma: glass.overlayBlurSigma,
+                  shadows: const [
                     BoxShadow(
                       color: Colors.black38,
-                      blurRadius: 32,
+                      blurRadius: 34,
                       offset: Offset(0, 14),
                     ),
                   ],
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -234,12 +234,22 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                                 .take(3)
                                 .join(' / ');
 
-                            return Material(
-                              color: selected
-                                  ? c.primaryContainer
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(12),
-                              child: InkWell(
+                            return AnimatedContainer(
+                              duration: AppMotion.resolve(
+                                context,
+                                AppMotion.fast,
+                              ),
+                              curve: AppMotion.standardCurve,
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? c.primaryContainer
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Material(
+                                color: Colors.transparent,
+                                borderRadius: BorderRadius.circular(12),
+                                child: InkWell(
                                 borderRadius: BorderRadius.circular(12),
                                 onTap: () {
                                   widget.onSelect(ch);
@@ -335,11 +345,39 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                                   ),
                                 ),
                               ),
+                            ),
                             );
                           },
                         ),
                       ),
+                    Divider(height: 1, color: glass.hairline),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 7,
+                      ),
+                      child: Row(
+                        children: [
+                          Text(
+                            '↑↓ 选择  ·  Enter 播放  ·  Esc 关闭',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: c.onSurfaceVar,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '共 ${items.length} 条结果',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: c.onSurfaceVar,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
+                ),
                 ),
               ),
             ),

@@ -19,6 +19,22 @@ enum AppThemeModePref {
   }
 }
 
+/// Surface material preference for floating chrome (zero extra dependencies).
+enum AppSurfaceMaterial {
+  frosted('柔和毛玻璃'),
+  solid('纯净实底');
+
+  const AppSurfaceMaterial(this.label);
+  final String label;
+
+  static AppSurfaceMaterial fromName(String? raw) {
+    return AppSurfaceMaterial.values.firstWhere(
+      (e) => e.name == raw,
+      orElse: () => AppSurfaceMaterial.frosted,
+    );
+  }
+}
+
 /// Official Material Design 3 recommended seed color presets.
 enum AppColorSeed {
   dynamicWallpaper(0xFF6750A4, '跟随壁纸'),
@@ -59,6 +75,7 @@ class AppSettings {
     this.defaultAspectRatio = AspectRatioMode.fit,
     this.mouseWheelVolume = true,
     this.themeModePref = AppThemeModePref.dark,
+    this.surfaceMaterial = AppSurfaceMaterial.frosted,
     this.colorSeed = AppColorSeed.m3Baseline,
     this.showTvClock = true,
     this.autoPipOnBackground = true,
@@ -80,6 +97,7 @@ class AppSettings {
   final AspectRatioMode defaultAspectRatio;
   final bool mouseWheelVolume;
   final AppThemeModePref themeModePref;
+  final AppSurfaceMaterial surfaceMaterial;
   final AppColorSeed colorSeed;
   final bool showTvClock;
   final bool autoPipOnBackground;
@@ -102,6 +120,7 @@ class AppSettings {
     AspectRatioMode? defaultAspectRatio,
     bool? mouseWheelVolume,
     AppThemeModePref? themeModePref,
+    AppSurfaceMaterial? surfaceMaterial,
     AppColorSeed? colorSeed,
     bool? showTvClock,
     bool? autoPipOnBackground,
@@ -125,6 +144,7 @@ class AppSettings {
       defaultAspectRatio: defaultAspectRatio ?? this.defaultAspectRatio,
       mouseWheelVolume: mouseWheelVolume ?? this.mouseWheelVolume,
       themeModePref: themeModePref ?? this.themeModePref,
+      surfaceMaterial: surfaceMaterial ?? this.surfaceMaterial,
       colorSeed: colorSeed ?? this.colorSeed,
       showTvClock: showTvClock ?? this.showTvClock,
       autoPipOnBackground: autoPipOnBackground ?? this.autoPipOnBackground,
@@ -148,6 +168,7 @@ class AppSettings {
         'defaultAspectRatio': defaultAspectRatio.name,
         'mouseWheelVolume': mouseWheelVolume,
         'themeModePref': themeModePref.name,
+        'surfaceMaterial': surfaceMaterial.name,
         'colorSeed': colorSeed.name,
         'showTvClock': showTvClock,
         'autoPipOnBackground': autoPipOnBackground,
@@ -178,6 +199,8 @@ class AppSettings {
       ),
       mouseWheelVolume: (map['mouseWheelVolume'] as bool?) ?? true,
       themeModePref: AppThemeModePref.fromName(map['themeModePref'] as String?),
+      surfaceMaterial:
+          AppSurfaceMaterial.fromName(map['surfaceMaterial'] as String?),
       colorSeed: AppColorSeed.fromName(map['colorSeed'] as String?),
       showTvClock: (map['showTvClock'] as bool?) ?? true,
       autoPipOnBackground: (map['autoPipOnBackground'] as bool?) ?? true,

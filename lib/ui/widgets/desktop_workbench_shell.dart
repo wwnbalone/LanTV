@@ -8,11 +8,13 @@ import '../../core/models/app_settings.dart';
 import '../../core/models/channel.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../state/app_controller.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 import 'app_brand_logo.dart';
 import 'channel_logo.dart';
 import 'command_palette_dialog.dart';
 import 'epg_catchup_drawer.dart';
+import 'frosted_surface.dart';
 import 'player_osd_overlay.dart';
 import 'quality_badge.dart';
 import 'quality_switcher_sheet.dart';
@@ -592,8 +594,18 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                           ],
                         ),
                       ),
-                      if (!_isFullscreen && _sidebarOpen)
-                        _buildChannelSidebar(context, c, ch),
+                      AnimatedSwitcher(
+                        duration: AppMotion.resolve(context, AppMotion.standard),
+                        transitionBuilder: AppMotion.slideFromRightTransition,
+                        child: (!_isFullscreen && _sidebarOpen)
+                            ? KeyedSubtree(
+                                key: const ValueKey('desktop_sidebar_open'),
+                                child: _buildChannelSidebar(context, c, ch),
+                              )
+                            : const SizedBox.shrink(
+                                key: ValueKey('desktop_sidebar_closed'),
+                              ),
+                      ),
                     ],
                   ),
                 ),
@@ -601,39 +613,55 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
             ),
 
             // Ctrl+K Global Command Palette
-            if (_showPalette)
-              Positioned.fill(
-                child: CommandPaletteDialog(
-                  controller: app,
-                  onSelect: _selectChannel,
-                  onClose: () {
-                    setState(() => _showPalette = false);
-                    _focusNode.requestFocus();
-                  },
-                ),
+            Positioned.fill(
+              child: AnimatedSwitcher(
+                duration: AppMotion.resolve(context, AppMotion.fast),
+                transitionBuilder: AppMotion.fadeScaleTransition,
+                child: _showPalette
+                    ? CommandPaletteDialog(
+                        key: const ValueKey('desktop_command_palette'),
+                        controller: app,
+                        onSelect: _selectChannel,
+                        onClose: () {
+                          setState(() => _showPalette = false);
+                          _focusNode.requestFocus();
+                        },
+                      )
+                    : const SizedBox.shrink(
+                        key: ValueKey('desktop_command_palette_closed'),
+                      ),
               ),
+            ),
 
             // Quality / Route Switcher Modal (`Q` / fullscreen quality pill)
-            if (_showQualityOverlay)
-              Positioned.fill(
-                child: QualitySwitcherOverlay(
-                  controller: app,
-                  onSelected: (idx) {
-                    final sources = ch?.sources ?? const [];
-                    if (idx >= 0 && idx < sources.length) {
-                      _showToast(
-                        '已切换画质：${sources[idx].displayTag}',
-                        icon: Icons.high_quality_rounded,
-                      );
-                    }
-                  },
-                  onClose: () {
-                    setState(() => _showQualityOverlay = false);
-                    _focusNode.requestFocus();
-                    if (_isFullscreen) _showFullscreenHudTemporarily();
-                  },
-                ),
+            Positioned.fill(
+              child: AnimatedSwitcher(
+                duration: AppMotion.resolve(context, AppMotion.fast),
+                transitionBuilder: AppMotion.fadeScaleTransition,
+                child: _showQualityOverlay
+                    ? QualitySwitcherOverlay(
+                        key: const ValueKey('desktop_quality_overlay'),
+                        controller: app,
+                        onSelected: (idx) {
+                          final sources = ch?.sources ?? const [];
+                          if (idx >= 0 && idx < sources.length) {
+                            _showToast(
+                              '已切换画质：${sources[idx].displayTag}',
+                              icon: Icons.high_quality_rounded,
+                            );
+                          }
+                        },
+                        onClose: () {
+                          setState(() => _showQualityOverlay = false);
+                          _focusNode.requestFocus();
+                          if (_isFullscreen) _showFullscreenHudTemporarily();
+                        },
+                      )
+                    : const SizedBox.shrink(
+                        key: ValueKey('desktop_quality_overlay_closed'),
+                      ),
               ),
+            ),
           ],
         ),
       ),
@@ -654,12 +682,13 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                 ? '${app.allChannels.length} 台'
                 : '未连接网关';
 
+    final glass = AppTheme.glassOf(context);
     return Container(
       height: 46,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        color: c.surfaceLow,
-        border: Border(bottom: BorderSide(color: c.outlineVariant)),
+        color: glass.surfaceGlass,
+        border: Border(bottom: BorderSide(color: glass.hairline)),
       ),
       child: Row(
         children: [
@@ -692,6 +721,7 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                 decoration: BoxDecoration(
                   color: c.surfaceContainer,
                   borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: glass.hairline, width: 1),
                 ),
                 child: Text(
                   app.appVersion.displayVersion,
@@ -722,56 +752,69 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
           // IPTVnator-style Ctrl+K search trigger
           ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 200, maxWidth: 300),
-            child: Material(
-              color: c.surfaceContainer,
-              borderRadius: BorderRadius.circular(10),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => setState(() => _showPalette = true),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.search_rounded,
-                        size: 16,
-                        color: c.onSurfaceVar,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '搜索频道或节目...',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: c.onSurfaceVar,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: c.surfaceContainer,
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(color: glass.hairline, width: 1),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(11),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(11),
+                  onTap: () => setState(() => _showPalette = true),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5.5,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.search_rounded,
+                          size: 16,
+                          color: c.onSurfaceVar,
                         ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.surfaceHigh,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          'Ctrl+K',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontFamily: 'monospace',
-                            fontWeight: FontWeight.w600,
-                            color: c.onSurface,
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '搜索频道或节目...',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: c.onSurfaceVar,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                      ),
-                    ],
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.surfaceHigh,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: glass.topHighlight.withValues(
+                                alpha: glass.topHighlight.a * 0.65,
+                              ),
+                              width: 0.7,
+                            ),
+                          ),
+                          child: Text(
+                            'Ctrl+K',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w600,
+                              color: c.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -860,121 +903,150 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                     ),
 
                 // Error banner (non-blocking)
-                if (errorMsg.isNotEmpty && !playback.isDemoPlayback)
-                  Positioned(
-                    top: 16,
-                    left: 16,
-                    right: 16,
-                    child: Center(
-                      child: Container(
-                        constraints: const BoxConstraints(maxWidth: 520),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.darkColors.overlay,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.error_outline_rounded,
-                              size: 18,
-                              color: c.live,
-                            ),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                friendlyPlaybackError(errorMsg),
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  color: Colors.white,
-                                ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
+                Positioned(
+                  top: 16,
+                  left: 16,
+                  right: 16,
+                  child: Center(
+                    child: AnimatedSwitcher(
+                      duration: AppMotion.resolve(context, AppMotion.fast),
+                      transitionBuilder: AppMotion.fadeScaleTransition,
+                      child: (errorMsg.isNotEmpty && !playback.isDemoPlayback)
+                          ? FrostedSurface(
+                              key: const ValueKey('desktop_error_banner'),
+                              darkVideo: true,
+                              blurSigma: 16,
+                              borderRadius: BorderRadius.circular(14),
+                              constraints: const BoxConstraints(maxWidth: 520),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
                               ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.error_outline_rounded,
+                                    size: 18,
+                                    color: c.live,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      friendlyPlaybackError(errorMsg),
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        color: Colors.white,
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : const SizedBox.shrink(
+                              key: ValueKey('desktop_error_banner_none'),
                             ),
-                          ],
-                        ),
-                      ),
                     ),
                   ),
+                ),
 
                 // Delayed anti-flicker buffering pill
-                if (widget.showBufferingPill)
-                  Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppTheme.darkColors.overlay,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
+                Center(
+                  child: AnimatedSwitcher(
+                    duration: AppMotion.resolve(context, AppMotion.fast),
+                    transitionBuilder: AppMotion.fadeScaleTransition,
+                    child: widget.showBufferingPill
+                        ? FrostedSurface(
+                            key: const ValueKey('desktop_buffer_pill'),
+                            darkVideo: true,
+                            blurSigma: 16,
+                            borderRadius: BorderRadius.circular(999),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 10,
                             ),
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            '正在缓冲直播流…',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.white,
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                SizedBox(width: 8),
+                                Text(
+                                  '正在缓冲直播流…',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
                             ),
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey('desktop_buffer_pill_none'),
                           ),
-                        ],
-                      ),
-                    ),
                   ),
+                ),
 
                 // Transient bottom-left channel/action toast
-                if (_toastMessage.isNotEmpty)
-                  Positioned(
-                    bottom: _isFullscreen ? 76 : 16,
-                    left: 16,
-                    child: LiveToastBanner(
-                      message: _toastMessage,
-                      icon: _toastIcon,
-                    ),
+                Positioned(
+                  bottom: _isFullscreen ? 76 : 16,
+                  left: 16,
+                  child: AnimatedSwitcher(
+                    duration: AppMotion.resolve(context, AppMotion.fast),
+                    transitionBuilder: AppMotion.fadeScaleTransition,
+                    child: _toastMessage.isNotEmpty
+                        ? LiveToastBanner(
+                            key: ValueKey(_toastMessage),
+                            message: _toastMessage,
+                            icon: _toastIcon,
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey('desktop_toast_none'),
+                          ),
                   ),
+                ),
 
                 // Numeric zap indicator
-                if (_zapDigits.isNotEmpty)
-                  Positioned(
-                    top: 18,
-                    right: 20,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppTheme.darkColors.overlay,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Text(
-                        _zapDigits,
-                        style: const TextStyle(
-                          fontSize: 28,
-                          fontFamily: 'monospace',
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                          letterSpacing: 3,
-                        ),
-                      ),
-                    ),
+                Positioned(
+                  top: 18,
+                  right: 20,
+                  child: AnimatedSwitcher(
+                    duration: AppMotion.resolve(context, AppMotion.fast),
+                    transitionBuilder: AppMotion.fadeScaleTransition,
+                    child: _zapDigits.isNotEmpty
+                        ? FrostedSurface(
+                            key: const ValueKey('desktop_zap_digits'),
+                            darkVideo: true,
+                            blurSigma: 16,
+                            borderRadius: BorderRadius.circular(16),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 10,
+                            ),
+                            child: Text(
+                              _zapDigits,
+                              style: const TextStyle(
+                                fontSize: 28,
+                                fontFamily: 'monospace',
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                                letterSpacing: 3,
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey('desktop_zap_digits_none'),
+                          ),
                   ),
+                ),
 
                 // Volume HUD
                 Positioned(
@@ -987,308 +1059,348 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                 ),
 
                 // Diagnostics HUD (`I` key)
-                if (playback.showDiagnostics)
-                  Positioned(
-                    top: 14,
-                    left: 14,
-                    child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppTheme.darkColors.overlay,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: DefaultTextStyle(
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11.5,
-                          color: Colors.white,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('频道: ${ch?.name ?? "-"}'),
-                            Text(
-                              '画质: ${qualityLabel.isNotEmpty ? qualityLabel : "-"}',
+                Positioned(
+                  top: 14,
+                  left: 14,
+                  child: AnimatedSwitcher(
+                    duration: AppMotion.resolve(context, AppMotion.fast),
+                    transitionBuilder: AppMotion.fadeScaleTransition,
+                    child: playback.showDiagnostics
+                        ? FrostedSurface(
+                            key: const ValueKey('desktop_diag_hud'),
+                            darkVideo: true,
+                            blurSigma: 16,
+                            borderRadius: BorderRadius.circular(14),
+                            padding: const EdgeInsets.all(12),
+                            child: DefaultTextStyle(
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 11.5,
+                                color: Colors.white,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('频道: ${ch?.name ?? "-"}'),
+                                  Text(
+                                    '画质: ${qualityLabel.isNotEmpty ? qualityLabel : "-"}',
+                                  ),
+                                  Text(
+                                    '解码: ${playback.engineState.diagnostics.width}x${playback.engineState.diagnostics.height} '
+                                    '@ ${playback.engineState.diagnostics.fps.toStringAsFixed(1)}fps',
+                                  ),
+                                  Text(
+                                    '编码: ${playback.engineState.diagnostics.videoCodec} / ${playback.engineState.diagnostics.audioCodec}',
+                                  ),
+                                  Text(
+                                    '码率: ${(playback.engineState.diagnostics.bitrateKbps / 1000).toStringAsFixed(2)} Mbps',
+                                  ),
+                                ],
+                              ),
                             ),
-                            Text(
-                              '解码: ${playback.engineState.diagnostics.width}x${playback.engineState.diagnostics.height} '
-                              '@ ${playback.engineState.diagnostics.fps.toStringAsFixed(1)}fps',
-                            ),
-                            Text(
-                              '编码: ${playback.engineState.diagnostics.videoCodec} / ${playback.engineState.diagnostics.audioCodec}',
-                            ),
-                            Text(
-                              '码率: ${(playback.engineState.diagnostics.bitrateKbps / 1000).toStringAsFixed(2)} Mbps',
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey('desktop_diag_hud_none'),
+                          ),
                   ),
+                ),
 
                 // Floating pill transport bar when fullscreen & mouse moved
-                if (_isFullscreen && _fullscreenHudVisible)
-                  Positioned(
-                    bottom: 20,
-                    left: 0,
-                    right: 0,
+                Positioned(
+                  bottom: 20,
+                  left: 0,
+                  right: 0,
                   child: Center(
-                    child: Material(
-                      color: AppTheme.darkColors.overlay,
-                      borderRadius: BorderRadius.circular(999),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.skip_previous_rounded),
-                              color: Colors.white,
-                              iconSize: 20,
-                              onPressed: () =>
-                                  widget.app.playRelativeChannel(-1),
-                            ),
-                            Text(
-                              ch?.name ?? 'LanTV',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                    child: AnimatedSwitcher(
+                      duration: AppMotion.resolve(context, AppMotion.standard),
+                      transitionBuilder: AppMotion.slideFromBottomTransition,
+                      child: (_isFullscreen && _fullscreenHudVisible)
+                          ? FrostedSurface(
+                              key: const ValueKey('desktop_fs_pill_bar'),
+                              darkVideo: true,
+                              isDock: true,
+                              borderRadius: BorderRadius.circular(999),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            if (qualityLabel.isNotEmpty)
-                              InkWell(
-                                borderRadius: BorderRadius.circular(999),
-                                onTap: _openQualityPicker,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 4,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      QualityBadge(
-                                        label: qualityLabel,
-                                        onDarkVideo: true,
-                                      ),
-                                      if ((ch?.sources.length ?? 0) > 1)
-                                        const Icon(
-                                          Icons.arrow_drop_down_rounded,
-                                          size: 16,
-                                          color: Colors.white70,
-                                        ),
-                                    ],
-                                  ),
+                              shadows: const [
+                                BoxShadow(
+                                  color: Colors.black45,
+                                  blurRadius: 24,
+                                  offset: Offset(0, 8),
                                 ),
+                              ],
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.skip_previous_rounded),
+                                    color: Colors.white,
+                                    iconSize: 20,
+                                    onPressed: () =>
+                                        widget.app.playRelativeChannel(-1),
+                                  ),
+                                  Text(
+                                    ch?.name ?? 'LanTV',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (qualityLabel.isNotEmpty)
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: _openQualityPicker,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 4,
+                                          vertical: 4,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            QualityBadge(
+                                              label: qualityLabel,
+                                              onDarkVideo: true,
+                                            ),
+                                            if ((ch?.sources.length ?? 0) > 1)
+                                              const Icon(
+                                                Icons.arrow_drop_down_rounded,
+                                                size: 16,
+                                                color: Colors.white70,
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  IconButton(
+                                    icon: const Icon(Icons.skip_next_rounded),
+                                    color: Colors.white,
+                                    iconSize: 20,
+                                    onPressed: () =>
+                                        widget.app.playRelativeChannel(1),
+                                  ),
+                                  IconButton(
+                                    tooltip: '节目单 (E)',
+                                    icon: const Icon(Icons.event_note_rounded),
+                                    color: _fullscreenEpgOpen
+                                        ? AppTheme.darkColors.primary
+                                        : Colors.white,
+                                    iconSize: 20,
+                                    onPressed: _toggleEpgPanel,
+                                  ),
+                                  IconButton(
+                                    tooltip: '频道列表 (L)',
+                                    icon: const Icon(Icons.list_rounded),
+                                    color: Colors.white,
+                                    iconSize: 20,
+                                    onPressed: _toggleFullscreenDrawer,
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.fullscreen_exit_rounded),
+                                    color: Colors.white,
+                                    iconSize: 20,
+                                    onPressed: _toggleFullscreen,
+                                  ),
+                                ],
                               ),
-                            IconButton(
-                              icon: const Icon(Icons.skip_next_rounded),
-                              color: Colors.white,
-                              iconSize: 20,
-                              onPressed: () =>
-                                  widget.app.playRelativeChannel(1),
+                            )
+                          : const SizedBox.shrink(
+                              key: ValueKey('desktop_fs_pill_bar_none'),
                             ),
-                            IconButton(
-                              tooltip: '节目单 (E)',
-                              icon: const Icon(Icons.event_note_rounded),
-                              color: _fullscreenEpgOpen
-                                  ? AppTheme.darkColors.primary
-                                  : Colors.white,
-                              iconSize: 20,
-                              onPressed: _toggleEpgPanel,
-                            ),
-                            IconButton(
-                              tooltip: '频道列表 (L)',
-                              icon: const Icon(Icons.list_rounded),
-                              color: Colors.white,
-                              iconSize: 20,
-                              onPressed: _toggleFullscreenDrawer,
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.fullscreen_exit_rounded),
-                              color: Colors.white,
-                              iconSize: 20,
-                              onPressed: _toggleFullscreen,
-                            ),
-                          ],
-                        ),
-                      ),
                     ),
                   ),
                 ),
 
                 // Right-side translucent channel drawer in fullscreen mode
-                if (_isFullscreen && _fullscreenDrawerOpen)
-                  Positioned(
-                    top: 16,
-                    bottom: 84,
-                    right: 16,
-                    width: 280,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppTheme.darkColors.overlay,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.12),
-                        ),
-                      ),
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              const Expanded(
-                                child: Text(
-                                  '频道列表',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                icon: const Icon(
-                                  Icons.close_rounded,
-                                  color: Colors.white70,
-                                  size: 18,
-                                ),
-                                onPressed: () {
-                                  setState(
-                                    () => _fullscreenDrawerOpen = false,
-                                  );
-                                  _showFullscreenHudTemporarily();
-                                },
+                Positioned(
+                  top: 16,
+                  bottom: 84,
+                  right: 16,
+                  width: 280,
+                  child: AnimatedSwitcher(
+                    duration: AppMotion.resolve(context, AppMotion.standard),
+                    transitionBuilder: AppMotion.slideFromRightTransition,
+                    child: (_isFullscreen && _fullscreenDrawerOpen)
+                        ? FrostedSurface(
+                            key: const ValueKey('desktop_fs_channel_drawer'),
+                            darkVideo: true,
+                            borderRadius: BorderRadius.circular(20),
+                            padding: const EdgeInsets.all(12),
+                            shadows: const [
+                              BoxShadow(
+                                color: Colors.black45,
+                                blurRadius: 24,
+                                offset: Offset(-4, 8),
                               ),
                             ],
-                          ),
-                          Expanded(
-                            child: ListView.builder(
-                              controller: _fullscreenChannelScrollCtrl,
-                              itemExtent: _fullscreenChannelItemExtent,
-                              itemCount: widget.app.filteredChannels.length,
-                              itemBuilder: (context, idx) {
-                                final item = widget.app.filteredChannels[idx];
-                                final isActive = item.id == ch?.id;
-                                final epg =
-                                    widget.app.currentProgramFor(item);
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: Material(
-                                    color: isActive
-                                        ? Colors.white
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(10),
-                                      onTap: () => _selectChannel(item),
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
+                            child: Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    const Expanded(
+                                      child: Text(
+                                        '频道列表',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
                                         ),
-                                        child: Row(
-                                          children: [
-                                            SizedBox(
-                                              width: 26,
-                                              child: Text(
-                                                item.channelNumber
-                                                    .toString()
-                                                    .padLeft(2, '0'),
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontFamily: 'monospace',
-                                                  fontWeight: FontWeight.w600,
-                                                  color: isActive
-                                                      ? Colors.black54
-                                                      : Colors.white60,
-                                                ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        color: Colors.white70,
+                                        size: 18,
+                                      ),
+                                      onPressed: () {
+                                        setState(
+                                          () => _fullscreenDrawerOpen = false,
+                                        );
+                                        _showFullscreenHudTemporarily();
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                Expanded(
+                                  child: ListView.builder(
+                                    controller: _fullscreenChannelScrollCtrl,
+                                    itemExtent: _fullscreenChannelItemExtent,
+                                    itemCount: widget.app.filteredChannels.length,
+                                    itemBuilder: (context, idx) {
+                                      final item = widget.app.filteredChannels[idx];
+                                      final isActive = item.id == ch?.id;
+                                      final epg =
+                                          widget.app.currentProgramFor(item);
+                                      return Padding(
+                                        padding: const EdgeInsets.only(bottom: 4),
+                                        child: Material(
+                                          color: isActive
+                                              ? Colors.white
+                                              : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(10),
+                                          child: InkWell(
+                                            borderRadius: BorderRadius.circular(10),
+                                            onTap: () => _selectChannel(item),
+                                            child: Padding(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 10,
                                               ),
-                                            ),
-                                            Expanded(
-                                              child: Column(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.center,
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
+                                              child: Row(
                                                 children: [
-                                                  Text(
-                                                    item.name,
-                                                    style: TextStyle(
-                                                      fontSize: 12.5,
-                                                      fontWeight: isActive
-                                                          ? FontWeight.w700
-                                                          : FontWeight.w500,
-                                                      color: isActive
-                                                          ? Colors.black
-                                                          : Colors.white,
-                                                    ),
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                  ),
-                                                  if (epg != null &&
-                                                      epg.title.isNotEmpty)
-                                                    Text(
-                                                      epg.title,
+                                                  SizedBox(
+                                                    width: 26,
+                                                    child: Text(
+                                                      item.channelNumber
+                                                          .toString()
+                                                          .padLeft(2, '0'),
                                                       style: TextStyle(
-                                                        fontSize: 11,
+                                                        fontSize: 11.5,
+                                                        fontFamily: 'monospace',
+                                                        fontWeight: FontWeight.w600,
                                                         color: isActive
                                                             ? Colors.black54
                                                             : Colors.white60,
                                                       ),
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow
-                                                          .ellipsis,
                                                     ),
+                                                  ),
+                                                  Expanded(
+                                                    child: Column(
+                                                      mainAxisAlignment:
+                                                          MainAxisAlignment.center,
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment.start,
+                                                      children: [
+                                                        Text(
+                                                          item.name,
+                                                          style: TextStyle(
+                                                            fontSize: 12.5,
+                                                            fontWeight: isActive
+                                                                ? FontWeight.w700
+                                                                : FontWeight.w500,
+                                                            color: isActive
+                                                                ? Colors.black
+                                                                : Colors.white,
+                                                          ),
+                                                          maxLines: 1,
+                                                          overflow:
+                                                              TextOverflow.ellipsis,
+                                                        ),
+                                                        if (epg != null &&
+                                                            epg.title.isNotEmpty)
+                                                          Text(
+                                                            epg.title,
+                                                            style: TextStyle(
+                                                              fontSize: 11,
+                                                              color: isActive
+                                                                  ? Colors.black54
+                                                                  : Colors.white60,
+                                                            ),
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow
+                                                                .ellipsis,
+                                                          ),
+                                                      ],
+                                                    ),
+                                                  ),
                                                 ],
                                               ),
                                             ),
-                                          ],
+                                          ),
                                         ),
-                                      ),
-                                    ),
+                                      );
+                                    },
                                   ),
-                                );
+                                ),
+                              ],
+                            ),
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey('desktop_fs_channel_drawer_none'),
+                          ),
+                  ),
+                ),
+                // Right-side translucent EPG drawer in fullscreen mode
+                Positioned(
+                  top: 16,
+                  bottom: 84,
+                  right: 16,
+                  width: 340,
+                  child: AnimatedSwitcher(
+                    duration: AppMotion.resolve(context, AppMotion.standard),
+                    transitionBuilder: AppMotion.slideFromRightTransition,
+                    child: (_isFullscreen && _fullscreenEpgOpen)
+                        ? FrostedSurface(
+                            key: const ValueKey('desktop_fs_epg_drawer'),
+                            darkVideo: true,
+                            borderRadius: BorderRadius.circular(20),
+                            shadows: const [
+                              BoxShadow(
+                                color: Colors.black45,
+                                blurRadius: 24,
+                                offset: Offset(-4, 8),
+                              ),
+                            ],
+                            child: EpgCatchupDrawer(
+                              controller: widget.app,
+                              isEmbedded: true,
+                              darkOverlay: true,
+                              onConfigureEpg: widget.onOpenSubscriptions,
+                              onClose: () {
+                                setState(() => _fullscreenEpgOpen = false);
+                                _showFullscreenHudTemporarily();
                               },
                             ),
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey('desktop_fs_epg_drawer_none'),
                           ),
-                        ],
-                      ),
-                    ),
                   ),
-                // Right-side translucent EPG drawer in fullscreen mode
-                if (_isFullscreen && _fullscreenEpgOpen)
-                  Positioned(
-                    top: 16,
-                    bottom: 84,
-                    right: 16,
-                    width: 340,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppTheme.darkColors.overlay,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.12),
-                        ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: EpgCatchupDrawer(
-                        controller: widget.app,
-                        isEmbedded: true,
-                        darkOverlay: true,
-                        onConfigureEpg: widget.onOpenSubscriptions,
-                        onClose: () {
-                          setState(() => _fullscreenEpgOpen = false);
-                          _showFullscreenHudTemporarily();
-                        },
-                      ),
-                    ),
-                  ),
+                ),
               ],
             ),
           ),
@@ -1312,8 +1424,8 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
           center: const Alignment(0, -0.2),
           radius: 0.95,
           colors: [
-            c.primary.withValues(alpha: 0.22),
-            c.tertiary.withValues(alpha: 0.06),
+            Color.lerp(const Color(0xFF0C0E14), c.primary, 0.22)!,
+            Color.lerp(const Color(0xFF0C0E14), c.tertiary, 0.08)!,
             const Color(0xFF0C0E14),
           ],
           stops: const [0.0, 0.52, 1.0],
@@ -1324,15 +1436,12 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
           padding: const EdgeInsets.all(28),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460),
-            child: Container(
+            child: FrostedSurface(
+              darkVideo: true,
+              blurSigma: 18,
+              borderRadius: BorderRadius.circular(24),
               padding: const EdgeInsets.all(28),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.12),
-                ),
-              ),
+              tintColor: Colors.white.withValues(alpha: 0.06),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1424,12 +1533,13 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
     final hasMulti = (ch?.sources.length ?? 0) > 1;
     final isFav = ch?.isFavorite ?? false;
 
+    final glass = AppTheme.glassOf(context);
     return Container(
       height: 56,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        color: c.surfaceLow,
-        border: Border(top: BorderSide(color: c.outlineVariant)),
+        color: glass.surfaceGlass,
+        border: Border(top: BorderSide(color: glass.topHighlight)),
       ),
       child: Row(
         children: [
@@ -1582,13 +1692,26 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                     horizontal: 11,
                     vertical: 5,
                   ),
-                  child: Text(
-                    hasMulti ? '$qualityLabel ▾' : qualityLabel,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: c.onPrimaryContainer,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        qualityLabel,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: c.onPrimaryContainer,
+                        ),
+                      ),
+                      if (hasMulti) ...[
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.arrow_drop_down_rounded,
+                          size: 16,
+                          color: c.onPrimaryContainer,
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),
@@ -1624,115 +1747,47 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
     final groups = app.groups;
     final channels = app.filteredChannels;
 
+    final glass = AppTheme.glassOf(context);
     return Container(
       width: 288,
       decoration: BoxDecoration(
         color: c.surfaceContainer,
-        border: Border(left: BorderSide(color: c.outlineVariant)),
+        border: Border(left: BorderSide(color: glass.hairline)),
       ),
       child: Column(
         children: [
-          // Top 2-tab switcher: Channels | Program Guide
+          // Top 2-tab sliding pill switcher: Channels | Program Guide
           Container(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: c.outlineVariant)),
+              border: Border(bottom: BorderSide(color: glass.hairline)),
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Material(
-                    color: !_sidebarShowEpg
-                        ? c.primaryContainer
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
-                    child: InkWell(
-                      key: const Key('desktop_sidebar_channels_tab'),
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () {
-                        if (!_sidebarShowEpg) return;
-                        setState(() => _sidebarShowEpg = false);
-                        _scrollSidebarToActive();
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.live_tv_rounded,
-                              size: 14,
-                              color: !_sidebarShowEpg
-                                  ? c.onPrimaryContainer
-                                  : c.onSurfaceVar,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              '频道',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: !_sidebarShowEpg
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: !_sidebarShowEpg
-                                    ? c.onPrimaryContainer
-                                    : c.onSurfaceVar,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+            child: SlidingPillSegment<bool>(
+              height: 34,
+              borderRadius: 11,
+              selectedValue: _sidebarShowEpg,
+              items: const [
+                (
+                  value: false,
+                  label: '频道',
+                  icon: Icons.live_tv_rounded,
+                  key: Key('desktop_sidebar_channels_tab'),
                 ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Material(
-                    color: _sidebarShowEpg
-                        ? c.primaryContainer
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
-                    child: InkWell(
-                      key: const Key('desktop_sidebar_epg_tab'),
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () {
-                        if (activeChannel != null) {
-                          unawaited(app.selectGuideChannel(activeChannel));
-                        }
-                        setState(() => _sidebarShowEpg = true);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.event_note_rounded,
-                              size: 14,
-                              color: _sidebarShowEpg
-                                  ? c.onPrimaryContainer
-                                  : c.onSurfaceVar,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              '节目单',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: _sidebarShowEpg
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: _sidebarShowEpg
-                                    ? c.onPrimaryContainer
-                                    : c.onSurfaceVar,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                (
+                  value: true,
+                  label: '节目单',
+                  icon: Icons.event_note_rounded,
+                  key: Key('desktop_sidebar_epg_tab'),
                 ),
               ],
+              onSelected: (showEpg) {
+                if (showEpg == _sidebarShowEpg) return;
+                if (showEpg && activeChannel != null) {
+                  unawaited(app.selectGuideChannel(activeChannel));
+                }
+                setState(() => _sidebarShowEpg = showEpg);
+                if (!showEpg) _scrollSidebarToActive();
+              },
             ),
           ),
 
@@ -1759,27 +1814,35 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
               itemBuilder: (context, idx) {
                 final g = groups[idx];
                 final selected = g == app.selectedGroup;
-                return Material(
-                  color: selected ? c.primaryContainer : Colors.transparent,
-                  borderRadius: BorderRadius.circular(999),
-                  child: InkWell(
+                return AnimatedContainer(
+                  duration: AppMotion.resolve(context, AppMotion.fast),
+                  curve: AppMotion.standardCurve,
+                  decoration: BoxDecoration(
+                    color: selected ? c.primaryContainer : Colors.transparent,
                     borderRadius: BorderRadius.circular(999),
-                    onTap: () => app.selectGroup(g),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 4,
-                      ),
-                      child: Center(
-                        child: Text(
-                          g,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight:
-                                selected ? FontWeight.w600 : FontWeight.w400,
-                            color: selected
-                                ? c.onPrimaryContainer
-                                : c.onSurfaceVar,
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(999),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => app.selectGroup(g),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 4,
+                        ),
+                        child: Center(
+                          child: Text(
+                            g,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight:
+                                  selected ? FontWeight.w600 : FontWeight.w400,
+                              color: selected
+                                  ? c.onPrimaryContainer
+                                  : c.onSurfaceVar,
+                            ),
                           ),
                         ),
                       ),
@@ -1811,14 +1874,24 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                           ? (playback.activeSource?.displayTag ?? '')
                           : (ch.primarySource?.displayTag ?? '');
 
-                      return Container(
+                      return AnimatedContainer(
                         key: isActive ? _activeSidebarItemKey : null,
+                        duration: AppMotion.resolve(context, AppMotion.fast),
+                        curve: AppMotion.standardCurve,
                         margin: const EdgeInsets.only(bottom: 4),
                         decoration: BoxDecoration(
                           color: isActive
                               ? c.primaryContainer
                               : Colors.transparent,
                           borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isActive
+                                ? glass.topHighlight.withValues(
+                                    alpha: glass.topHighlight.a * 0.5,
+                                  )
+                                : Colors.transparent,
+                            width: 0.8,
+                          ),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1955,58 +2028,73 @@ class _DesktopWorkbenchShellState extends State<DesktopWorkbenchShell> {
                               ),
                             ),
                             // Inline multi-quality switcher on the active channel row
-                            if (isActive && ch.sources.length > 1)
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  12,
-                                  0,
-                                  10,
-                                  10,
-                                ),
-                                child: Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    for (var i = 0; i < ch.sources.length; i++)
-                                      Material(
-                                        color: i == playback.activeSourceIndex
-                                            ? c.primary
-                                            : c.surfaceLow,
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                        child: InkWell(
-                                          borderRadius:
-                                              BorderRadius.circular(999),
-                                          onTap: () {
-                                            app.switchSourceLine(i);
-                                            _showToast(
-                                              '已切换画质：${ch.sources[i].displayTag}',
-                                              icon: Icons.high_quality_rounded,
-                                            );
-                                          },
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 9,
-                                              vertical: 3.5,
-                                            ),
-                                            child: Text(
-                                              ch.sources[i].displayTag,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                                color: i ==
-                                                        playback
-                                                            .activeSourceIndex
-                                                    ? c.onPrimary
-                                                    : c.onSurfaceVar,
+                            AnimatedSize(
+                              duration: AppMotion.resolve(
+                                context,
+                                AppMotion.standard,
+                              ),
+                              curve: AppMotion.emphasizedCurve,
+                              alignment: Alignment.topLeft,
+                              child: (isActive && ch.sources.length > 1)
+                                  ? Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        12,
+                                        0,
+                                        10,
+                                        10,
+                                      ),
+                                      child: Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: [
+                                          for (var i = 0;
+                                              i < ch.sources.length;
+                                              i++)
+                                            Material(
+                                              color: i ==
+                                                      playback.activeSourceIndex
+                                                  ? c.primary
+                                                  : c.surfaceLow,
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                              child: InkWell(
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                onTap: () {
+                                                  app.switchSourceLine(i);
+                                                  _showToast(
+                                                    '已切换画质：${ch.sources[i].displayTag}',
+                                                    icon: Icons
+                                                        .high_quality_rounded,
+                                                  );
+                                                },
+                                                child: Padding(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 9,
+                                                    vertical: 3.5,
+                                                  ),
+                                                  child: Text(
+                                                    ch.sources[i].displayTag,
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: i ==
+                                                              playback
+                                                                  .activeSourceIndex
+                                                          ? c.onPrimary
+                                                          : c.onSurfaceVar,
+                                                    ),
+                                                  ),
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        ),
+                                        ],
                                       ),
-                                  ],
-                                ),
-                              ),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
                           ],
                         ),
                       );

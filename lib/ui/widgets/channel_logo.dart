@@ -119,21 +119,25 @@ class _ChannelLogoState extends State<ChannelLogo> {
       cacheWidth: 128,
       gaplessPlayback: true,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (wasSynchronouslyLoaded || frame != null) {
-          return Container(
-            width: widget.width,
-            height: widget.height,
+          if (frame != null || wasSynchronouslyLoaded) {
+            return Container(
+              width: widget.width,
+              height: widget.height,
             decoration: BoxDecoration(
-              color: c.isDark
-                  ? Colors.white.withValues(alpha: 0.92)
-                  : Colors.white,
+              color: const Color(0xFF1F222A),
               borderRadius: BorderRadius.circular(widget.borderRadius),
+              border: Border.all(
+                color: c.isDark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.black.withValues(alpha: 0.08),
+                width: 0.8,
+              ),
             ),
-            clipBehavior: Clip.antiAlias,
-            padding: const EdgeInsets.all(2),
-            child: child,
-          );
-        }
+              clipBehavior: Clip.antiAlias,
+              padding: const EdgeInsets.all(2),
+              child: child,
+            );
+          }
         return fallback;
       },
       errorBuilder: (_, _, _) {

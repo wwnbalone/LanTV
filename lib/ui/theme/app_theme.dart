@@ -1,6 +1,136 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/app_settings.dart';
+
+/// Semantic frosted-glass and optical highlight tokens derived from the active
+/// Material 3 [ColorScheme] and user-selected [AppSurfaceMaterial].
+class AppGlassTokens extends ThemeExtension<AppGlassTokens> {
+  const AppGlassTokens({
+    required this.material,
+    required this.surfaceGlass,
+    required this.frostedDock,
+    required this.frostedOverlay,
+    required this.darkVideoGlass,
+    required this.topHighlight,
+    required this.darkVideoTopHighlight,
+    required this.hairline,
+    required this.darkVideoHairline,
+    required this.overlayScrim,
+    required this.dockBlurSigma,
+    required this.overlayBlurSigma,
+  });
+
+  final AppSurfaceMaterial material;
+  final Color surfaceGlass;
+  final Color frostedDock;
+  final Color frostedOverlay;
+  final Color darkVideoGlass;
+  final Color topHighlight;
+  final Color darkVideoTopHighlight;
+  final Color hairline;
+  final Color darkVideoHairline;
+  final Color overlayScrim;
+  final double dockBlurSigma;
+  final double overlayBlurSigma;
+
+  factory AppGlassTokens.fromScheme(
+    ColorScheme scheme,
+    AppSurfaceMaterial material,
+  ) {
+    final isDark = scheme.brightness == Brightness.dark;
+    final isFrosted = material == AppSurfaceMaterial.frosted;
+    return AppGlassTokens(
+      material: material,
+      surfaceGlass: isFrosted
+          ? scheme.surfaceContainerLow.withValues(alpha: isDark ? 0.88 : 0.94)
+          : scheme.surfaceContainerLow,
+      frostedDock: isFrosted
+          ? scheme.surfaceContainer.withValues(alpha: isDark ? 0.70 : 0.80)
+          : scheme.surfaceContainer,
+      frostedOverlay: isFrosted
+          ? scheme.surfaceContainerLow.withValues(alpha: isDark ? 0.78 : 0.88)
+          : scheme.surfaceContainerLow,
+      darkVideoGlass: isFrosted
+          ? const Color(0xB3141218)
+          : const Color(0xDE141218),
+      topHighlight: isDark
+          ? scheme.onSurface.withValues(alpha: 0.16)
+          : Colors.white.withValues(alpha: 0.85),
+      darkVideoTopHighlight: Colors.white.withValues(alpha: 0.22),
+      hairline: isDark
+          ? scheme.onSurface.withValues(alpha: 0.10)
+          : scheme.outlineVariant.withValues(alpha: 0.60),
+      darkVideoHairline: Colors.white.withValues(alpha: 0.14),
+      overlayScrim: Colors.black.withValues(alpha: isDark ? 0.54 : 0.34),
+      dockBlurSigma: 16.0,
+      overlayBlurSigma: 22.0,
+    );
+  }
+
+  @override
+  AppGlassTokens copyWith({
+    AppSurfaceMaterial? material,
+    Color? surfaceGlass,
+    Color? frostedDock,
+    Color? frostedOverlay,
+    Color? darkVideoGlass,
+    Color? topHighlight,
+    Color? darkVideoTopHighlight,
+    Color? hairline,
+    Color? darkVideoHairline,
+    Color? overlayScrim,
+    double? dockBlurSigma,
+    double? overlayBlurSigma,
+  }) {
+    return AppGlassTokens(
+      material: material ?? this.material,
+      surfaceGlass: surfaceGlass ?? this.surfaceGlass,
+      frostedDock: frostedDock ?? this.frostedDock,
+      frostedOverlay: frostedOverlay ?? this.frostedOverlay,
+      darkVideoGlass: darkVideoGlass ?? this.darkVideoGlass,
+      topHighlight: topHighlight ?? this.topHighlight,
+      darkVideoTopHighlight:
+          darkVideoTopHighlight ?? this.darkVideoTopHighlight,
+      hairline: hairline ?? this.hairline,
+      darkVideoHairline: darkVideoHairline ?? this.darkVideoHairline,
+      overlayScrim: overlayScrim ?? this.overlayScrim,
+      dockBlurSigma: dockBlurSigma ?? this.dockBlurSigma,
+      overlayBlurSigma: overlayBlurSigma ?? this.overlayBlurSigma,
+    );
+  }
+
+  @override
+  AppGlassTokens lerp(covariant ThemeExtension<AppGlassTokens>? other, double t) {
+    if (other is! AppGlassTokens) return this;
+    return AppGlassTokens(
+      material: t < 0.5 ? material : other.material,
+      surfaceGlass: Color.lerp(surfaceGlass, other.surfaceGlass, t) ?? surfaceGlass,
+      frostedDock: Color.lerp(frostedDock, other.frostedDock, t) ?? frostedDock,
+      frostedOverlay:
+          Color.lerp(frostedOverlay, other.frostedOverlay, t) ?? frostedOverlay,
+      darkVideoGlass:
+          Color.lerp(darkVideoGlass, other.darkVideoGlass, t) ?? darkVideoGlass,
+      topHighlight: Color.lerp(topHighlight, other.topHighlight, t) ?? topHighlight,
+      darkVideoTopHighlight: Color.lerp(
+            darkVideoTopHighlight,
+            other.darkVideoTopHighlight,
+            t,
+          ) ??
+          darkVideoTopHighlight,
+      hairline: Color.lerp(hairline, other.hairline, t) ?? hairline,
+      darkVideoHairline:
+          Color.lerp(darkVideoHairline, other.darkVideoHairline, t) ??
+              darkVideoHairline,
+      overlayScrim: Color.lerp(overlayScrim, other.overlayScrim, t) ?? overlayScrim,
+      dockBlurSigma: lerpDouble(dockBlurSigma, other.dockBlurSigma, t) ?? dockBlurSigma,
+      overlayBlurSigma:
+          lerpDouble(overlayBlurSigma, other.overlayBlurSigma, t) ??
+              overlayBlurSigma,
+    );
+  }
+}
 
 /// Semantic wrapper over the official Material Design 3 `ColorScheme`
 /// generated via `ColorScheme.fromSeed`. Keeps tonal surface hierarchy,
@@ -152,6 +282,15 @@ class AppTheme {
     return AppColors.fromScheme(Theme.of(context).colorScheme);
   }
 
+  static AppGlassTokens glassOf(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.extension<AppGlassTokens>() ??
+        AppGlassTokens.fromScheme(
+          theme.colorScheme,
+          AppSurfaceMaterial.frosted,
+        );
+  }
+
   // Backward-compatible static constants mapped to the official M3 baseline dark scheme.
   static const Color bg = Color(0xFF141218);
   static const Color surface = Color(0xFF1D1B20);
@@ -188,19 +327,32 @@ class AppTheme {
   static ThemeData dark([
     AppColorSeed seed = AppColorSeed.m3Baseline,
     Color? dynamicSeedColor,
+    AppSurfaceMaterial material = AppSurfaceMaterial.frosted,
   ]) =>
-      _build(seed, Brightness.dark, dynamicSeedColor: dynamicSeedColor);
+      _build(
+        seed,
+        Brightness.dark,
+        dynamicSeedColor: dynamicSeedColor,
+        material: material,
+      );
 
   static ThemeData light([
     AppColorSeed seed = AppColorSeed.m3Baseline,
     Color? dynamicSeedColor,
+    AppSurfaceMaterial material = AppSurfaceMaterial.frosted,
   ]) =>
-      _build(seed, Brightness.light, dynamicSeedColor: dynamicSeedColor);
+      _build(
+        seed,
+        Brightness.light,
+        dynamicSeedColor: dynamicSeedColor,
+        material: material,
+      );
 
   static ThemeData _build(
     AppColorSeed seed,
     Brightness brightness, {
     Color? dynamicSeedColor,
+    AppSurfaceMaterial material = AppSurfaceMaterial.frosted,
   }) {
     final effectiveSeedColor =
         (seed == AppColorSeed.dynamicWallpaper && dynamicSeedColor != null)
@@ -210,11 +362,13 @@ class AppTheme {
       seedColor: effectiveSeedColor,
       brightness: brightness,
     );
+    final glass = AppGlassTokens.fromScheme(scheme, material);
 
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
+      extensions: <ThemeExtension<dynamic>>[glass],
       scaffoldBackgroundColor: scheme.surface,
       canvasColor: scheme.surfaceContainerLow,
       cardTheme: CardThemeData(
@@ -319,6 +473,9 @@ class AppTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: scheme.surfaceContainer,
         indicatorColor: scheme.secondaryContainer,
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
         elevation: 0,
         height: 68,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
@@ -358,7 +515,7 @@ class AppTheme {
         inactiveTrackColor: scheme.surfaceContainerHighest,
         thumbColor: scheme.primary,
         overlayColor: scheme.primary.withValues(alpha: 0.14),
-        trackHeight: 4,
+        trackHeight: 4.5,
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
       ),
       chipTheme: ChipThemeData(

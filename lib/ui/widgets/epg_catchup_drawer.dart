@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/epg_program.dart';
 import '../../core/models/playback_state.dart';
 import '../state/app_controller.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 import 'channel_logo.dart';
 import 'focusable_card.dart';
@@ -250,21 +251,29 @@ class _EpgCatchupDrawerState extends State<EpgCatchupDrawer> {
               final sel = d.year == controller.selectedEpgDate.year &&
                   d.month == controller.selectedEpgDate.month &&
                   d.day == controller.selectedEpgDate.day;
-              return Material(
-                color: sel ? chipSelectedBg : chipIdleBg,
-                borderRadius: BorderRadius.circular(999),
-                child: InkWell(
+              return AnimatedContainer(
+                duration: AppMotion.resolve(context, AppMotion.fast),
+                curve: AppMotion.standardCurve,
+                decoration: BoxDecoration(
+                  color: sel ? chipSelectedBg : chipIdleBg,
                   borderRadius: BorderRadius.circular(999),
-                  onTap: () => unawaited(controller.selectEpgDate(d)),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 11),
-                    child: Center(
-                      child: Text(
-                        _fmtDateLabel(d),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
-                          color: sel ? chipSelectedFg : fgMuted,
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => unawaited(controller.selectEpgDate(d)),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 11),
+                      child: Center(
+                        child: Text(
+                          _fmtDateLabel(d),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+                            color: sel ? chipSelectedFg : fgMuted,
+                          ),
                         ),
                       ),
                     ),
@@ -292,7 +301,14 @@ class _EpgCatchupDrawerState extends State<EpgCatchupDrawer> {
                   : ListView.builder(
                       controller: _listScrollCtrl,
                       itemCount: programs.length,
-                      padding: const EdgeInsets.all(8),
+                      padding: EdgeInsets.fromLTRB(
+                        8,
+                        8,
+                        8,
+                        widget.isEmbedded
+                            ? 8 + MediaQuery.paddingOf(context).bottom
+                            : 8,
+                      ),
                       itemBuilder: (context, idx) {
                         final prog = programs[idx];
                         final status = prog.statusAt(nowUtc);
@@ -417,11 +433,12 @@ class _EpgCatchupDrawerState extends State<EpgCatchupDrawer> {
                                 if (status == ProgramStatus.live) ...[
                                   const SizedBox(height: 7),
                                   ClipRRect(
-                                    borderRadius: BorderRadius.circular(2),
+                                    borderRadius: BorderRadius.circular(4),
                                     child: LinearProgressIndicator(
                                       value: prog.progressAt(nowUtc),
-                                      minHeight: 3,
-                                      backgroundColor: dividerColor,
+                                      minHeight: 3.5,
+                                      backgroundColor:
+                                          dividerColor.withValues(alpha: 0.7),
                                       valueColor: AlwaysStoppedAnimation<Color>(
                                         c.live,
                                       ),

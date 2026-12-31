@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 
 /// Restrained Material 3 tonal focusable surface optimized for mouse hover,
@@ -46,10 +47,13 @@ class FocusableCard extends StatefulWidget {
 class _FocusableCardState extends State<FocusableCard> {
   bool _focused = false;
   bool _hovered = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
+    final glass = AppTheme.glassOf(context);
+    final duration = AppMotion.resolve(context, AppMotion.fast);
 
     final Color effectiveBg;
     if (widget.tvInvertedFocus && (_focused || widget.isSelected)) {
@@ -71,6 +75,8 @@ class _FocusableCardState extends State<FocusableCard> {
       effectiveBorder = Colors.transparent;
     } else if (_focused) {
       effectiveBorder = c.primary.withValues(alpha: 0.72);
+    } else if (_hovered && widget.borderColor == null) {
+      effectiveBorder = glass.hairline;
     } else if (widget.borderColor != null) {
       effectiveBorder = widget.borderColor!;
     } else {
@@ -78,8 +84,8 @@ class _FocusableCardState extends State<FocusableCard> {
     }
 
     final content = AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      curve: Curves.easeOutCubic,
+      duration: duration,
+      curve: AppMotion.standardCurve,
       padding: widget.padding,
       decoration: BoxDecoration(
         color: effectiveBg,
@@ -90,6 +96,15 @@ class _FocusableCardState extends State<FocusableCard> {
       ),
       child: widget.child,
     );
+
+    final double targetScale;
+    if (_pressed && !AppMotion.reduced(context)) {
+      targetScale = 0.985;
+    } else if (_focused && (widget.enableScale || widget.tvInvertedFocus)) {
+      targetScale = 1.02;
+    } else {
+      targetScale = 1.0;
+    }
 
     return FocusableActionDetector(
       focusNode: widget.focusNode,
@@ -122,18 +137,19 @@ class _FocusableCardState extends State<FocusableCard> {
         child: InkWell(
           onTap: widget.onPressed,
           onLongPress: widget.onLongPress,
+          onHighlightChanged: (v) {
+            if (_pressed != v) setState(() => _pressed = v);
+          },
           borderRadius: BorderRadius.circular(widget.borderRadius),
           focusColor: Colors.transparent,
           hoverColor: Colors.transparent,
           splashColor: c.primaryContainer.withValues(alpha: 0.45),
-          child: (widget.enableScale || widget.tvInvertedFocus)
-              ? AnimatedScale(
-                  scale: _focused ? 1.02 : 1.0,
-                  duration: const Duration(milliseconds: 120),
-                  curve: Curves.easeOutCubic,
-                  child: content,
-                )
-              : content,
+          child: AnimatedScale(
+            scale: targetScale,
+            duration: duration,
+            curve: AppMotion.standardCurve,
+            child: content,
+          ),
         ),
       ),
     );

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 import 'focusable_card.dart';
+import 'frosted_surface.dart';
 import 'quality_badge.dart';
 
 /// Clean Material 3 tonal quality / route switcher overlay invoked with `Q`
@@ -24,6 +25,7 @@ class QualitySwitcherOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
+    final glass = AppTheme.glassOf(context);
     final playback = controller.playback;
     final ch = playback.currentChannel;
     if (ch == null || ch.sources.isEmpty) return const SizedBox.shrink();
@@ -32,35 +34,35 @@ class QualitySwitcherOverlay extends StatelessWidget {
 
     final maxHeight = math.min(520.0, MediaQuery.sizeOf(context).height * 0.84);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onClose,
-      child: ColoredBox(
-        color: Colors.black.withValues(alpha: 0.48),
-        child: SafeArea(
-          child: Center(
-            child: GestureDetector(
-              onTap: () {},
-              child: Container(
-                constraints: BoxConstraints(
-                  maxWidth: 440,
-                  maxHeight: maxHeight,
-                ),
-                margin: const EdgeInsets.all(20),
-                padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: c.surfaceLow,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: c.outlineVariant),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Colors.black38,
-                    blurRadius: 28,
-                    offset: Offset(0, 12),
-                  ),
-                ],
-              ),
-              child: Column(
+    return Material(
+      type: MaterialType.transparency,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onClose,
+        child: ColoredBox(
+          color: glass.overlayScrim,
+          child: SafeArea(
+            child: Center(
+              child: GestureDetector(
+                onTap: () {},
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: FrostedSurface(
+                    constraints: BoxConstraints(
+                      maxWidth: 440,
+                      maxHeight: maxHeight,
+                    ),
+                    borderRadius: BorderRadius.circular(22),
+                    blurSigma: glass.overlayBlurSigma,
+                    padding: const EdgeInsets.all(20),
+                    shadows: const [
+                      BoxShadow(
+                        color: Colors.black38,
+                        blurRadius: 30,
+                        offset: Offset(0, 12),
+                      ),
+                    ],
+                    child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -190,11 +192,13 @@ class QualitySwitcherOverlay extends StatelessWidget {
                   ),
                 ],
               ),
+              ),
             ),
           ),
         ),
       ),
     ),
-  );
+    ),
+    );
   }
 }

@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/playback_state.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import 'frosted_surface.dart';
 
 /// Restrained tonal broadcast quality pill (`4K HDR`, `4K SDR`, `1080P`, `1080i`).
 class QualityBadge extends StatelessWidget {
@@ -48,6 +50,9 @@ class QualityBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(999),
+        border: onDarkVideo
+            ? Border.all(color: Colors.white.withValues(alpha: 0.14), width: 0.8)
+            : null,
       ),
       child: Text(
         clean,
@@ -87,6 +92,10 @@ class LiveStatusPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.56),
         borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.14),
+          width: 0.8,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -202,6 +211,7 @@ class ServerStatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
+    final glass = AppTheme.glassOf(context);
     final dotColor = !isOnline
         ? c.live
         : isWarning
@@ -213,6 +223,7 @@ class ServerStatusPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.surfaceContainer,
         borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: glass.hairline, width: 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -310,57 +321,81 @@ class VolumeHudOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final clamped = volume.clamp(0.0, 100.0);
     final isMuted = clamped <= 0.01;
+    final duration = AppMotion.resolve(context, AppMotion.fast);
 
     return IgnorePointer(
       child: AnimatedOpacity(
         opacity: visible ? 1.0 : 0.0,
-        duration: const Duration(milliseconds: 160),
-        child: Container(
-          width: 170,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: AppTheme.darkColors.overlay,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                isMuted
-                    ? Icons.volume_off_rounded
-                    : clamped < 50
-                        ? Icons.volume_down_rounded
-                        : Icons.volume_up_rounded,
-                size: 18,
-                color: isMuted ? AppTheme.darkColors.live : Colors.white,
+        duration: duration,
+        curve: AppMotion.standardCurve,
+        child: AnimatedScale(
+          scale: visible ? 1.0 : 0.94,
+          duration: duration,
+          curve: AppMotion.emphasizedCurve,
+          child: FrostedSurface(
+            darkVideo: true,
+            blurSigma: 16,
+            borderRadius: BorderRadius.circular(16),
+            width: 180,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            shadows: const [
+              BoxShadow(
+                color: Colors.black38,
+                blurRadius: 18,
+                offset: Offset(0, 6),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: LinearProgressIndicator(
-                    value: clamped / 100.0,
-                    minHeight: 4,
-                    backgroundColor: Colors.white.withValues(alpha: 0.22),
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      isMuted ? AppTheme.darkColors.live : AppTheme.darkColors.primary,
+            ],
+            child: Row(
+              children: [
+                Icon(
+                  isMuted
+                      ? Icons.volume_off_rounded
+                      : clamped < 50
+                          ? Icons.volume_down_rounded
+                          : Icons.volume_up_rounded,
+                  size: 18,
+                  color: isMuted ? AppTheme.darkColors.live : Colors.white,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(end: clamped / 100.0),
+                      duration: AppMotion.resolve(
+                        context,
+                        const Duration(milliseconds: 100),
+                      ),
+                      curve: Curves.easeOutCubic,
+                      builder: (_, value, _) => LinearProgressIndicator(
+                        value: value,
+                        minHeight: 4.5,
+                        backgroundColor: Colors.white.withValues(alpha: 0.22),
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          isMuted
+                              ? AppTheme.darkColors.live
+                              : AppTheme.darkColors.primary,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 34,
-                child: Text(
-                  '${clamped.round()}%',
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 34,
+                  child: Text(
+                    '${clamped.round()}%',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                      color: Colors.white,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -383,17 +418,31 @@ class LiveToastBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     if (message.trim().isEmpty) return const SizedBox.shrink();
     return IgnorePointer(
-      child: Container(
+      child: FrostedSurface(
+        darkVideo: true,
+        blurSigma: 16,
+        borderRadius: BorderRadius.circular(999),
         constraints: const BoxConstraints(maxWidth: 460),
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
-        decoration: BoxDecoration(
-          color: AppTheme.darkColors.overlay,
-          borderRadius: BorderRadius.circular(999),
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        shadows: const [
+          BoxShadow(
+            color: Colors.black38,
+            blurRadius: 18,
+            offset: Offset(0, 6),
+          ),
+        ],
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 16, color: AppTheme.darkColors.primary),
+            Container(
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                color: AppTheme.darkColors.primary.withValues(alpha: 0.18),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 14, color: AppTheme.darkColors.primary),
+            ),
             const SizedBox(width: 8),
             Flexible(
               child: Text(

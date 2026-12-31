@@ -9,9 +9,11 @@ import '../../core/models/channel.dart';
 import '../../core/network/app_update_service.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../state/app_controller.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 import 'channel_logo.dart';
 import 'epg_catchup_drawer.dart';
+import 'frosted_surface.dart';
 import 'quality_badge.dart';
 import 'quality_switcher_sheet.dart';
 import 'update_check_dialog.dart';
@@ -71,6 +73,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
   bool _dragOnLeftSide = true;
   double _brightnessLevel = 1.0; // 0.25..1.0 overlay simulation
   String _gestureHudText = '';
+  double? _gestureHudProgress;
   IconData _gestureHudIcon = Icons.volume_up_rounded;
   String _lastShownStatusNotice = '';
   Orientation? _lastOrientation;
@@ -528,14 +531,24 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     });
   }
 
-  void _showGestureHud(String text, IconData icon) {
+  void _showGestureHud(
+    String text,
+    IconData icon, {
+    double? progress,
+  }) {
     setState(() {
       _gestureHudText = text;
       _gestureHudIcon = icon;
+      _gestureHudProgress = progress?.clamp(0.0, 1.0);
     });
     _gestureHudTimer?.cancel();
     _gestureHudTimer = Timer(const Duration(milliseconds: 1400), () {
-      if (mounted) setState(() => _gestureHudText = '');
+      if (mounted) {
+        setState(() {
+          _gestureHudText = '';
+          _gestureHudProgress = null;
+        });
+      }
     });
   }
 
@@ -611,54 +624,87 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     return Stack(
       children: [
         Scaffold(
+          extendBody: true,
           backgroundColor: c.surface,
-          body: _navIndex == 1
-              ? SafeArea(
-                  bottom: false,
-                  child: Column(
-                    children: [
-                      Expanded(child: _buildMeTab(context, c)),
-                      if (ch != null) _buildMiniPlayerBar(c, ch),
-                    ],
+          body: AnimatedSwitcher(
+            duration: AppMotion.resolve(context, AppMotion.fast),
+            switchInCurve: AppMotion.standardCurve,
+            switchOutCurve: Curves.easeInCubic,
+            child: _navIndex == 1
+                ? SafeArea(
+                    key: const ValueKey('phone_tab_me'),
+                    bottom: false,
+                    child: Column(
+                      children: [
+                        Expanded(child: _buildMeTab(context, c)),
+                        if (ch != null) _buildMiniPlayerBar(c, ch),
+                      ],
+                    ),
+                  )
+                : KeyedSubtree(
+                    key: const ValueKey('phone_tab_live'),
+                    child: _buildLiveTab(context, c),
                   ),
-                )
-              : _buildLiveTab(context, c),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _navIndex,
-            onDestinationSelected: _onNavDestinationSelected,
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.live_tv_outlined),
-                selectedIcon: Icon(Icons.live_tv_rounded),
-                label: '直播',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.person_outline_rounded),
-                selectedIcon: Icon(Icons.person_rounded),
-                label: '我的',
-              ),
-            ],
           ),
-        ),
-        if (_portraitQualityOpen)
-          Positioned.fill(
-            child: QualitySwitcherOverlay(
-              controller: app,
-              onSelected: (idx) {
-                final selected =
-                    ch != null && idx >= 0 && idx < ch.sources.length
-                        ? ch.sources[idx].displayTag
-                        : '';
-                if (selected.isNotEmpty) {
-                  _showGestureHud(
-                    '已切换画质：$selected',
-                    Icons.high_quality_rounded,
-                  );
-                }
-              },
-              onClose: () => setState(() => _portraitQualityOpen = false),
+          bottomNavigationBar: FrostedSurface(
+            isDock: true,
+            borderRadius: BorderRadius.zero,
+            showBorder: false,
+            showTopHighlight: true,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: AppTheme.glassOf(context).hairline),
+                ),
+              ),
+              child: NavigationBar(
+                backgroundColor: Colors.transparent,
+                height: 64,
+                selectedIndex: _navIndex,
+                onDestinationSelected: _onNavDestinationSelected,
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.live_tv_outlined),
+                    selectedIcon: Icon(Icons.live_tv_rounded),
+                    label: '直播',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.person_outline_rounded),
+                    selectedIcon: Icon(Icons.person_rounded),
+                    label: '我的',
+                  ),
+                ],
+              ),
             ),
           ),
+        ),
+        Positioned.fill(
+          child: AnimatedSwitcher(
+            duration: AppMotion.resolve(context, AppMotion.fast),
+            transitionBuilder: AppMotion.fadeScaleTransition,
+            child: _portraitQualityOpen
+                ? QualitySwitcherOverlay(
+                    key: const ValueKey('portrait_quality_overlay'),
+                    controller: app,
+                    onSelected: (idx) {
+                      final selected =
+                          ch != null && idx >= 0 && idx < ch.sources.length
+                              ? ch.sources[idx].displayTag
+                              : '';
+                      if (selected.isNotEmpty) {
+                        _showGestureHud(
+                          '已切换画质：$selected',
+                          Icons.high_quality_rounded,
+                        );
+                      }
+                    },
+                    onClose: () => setState(() => _portraitQualityOpen = false),
+                  )
+                : const SizedBox.shrink(
+                    key: ValueKey('portrait_quality_overlay_closed'),
+                  ),
+          ),
+        ),
       ],
     );
   }
@@ -670,20 +716,30 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        return Column(
+        final bottomInset = MediaQuery.paddingOf(context).bottom;
+        return Stack(
           children: [
-            Container(
-              color: Colors.black,
-              child: SafeArea(
-                bottom: false,
-                child: ch != null
-                    ? _buildPortraitVideoHeader(context, constraints, ch)
-                    : _buildPortraitIdleBanner(c, constraints),
-              ),
+            Column(
+              children: [
+                Container(
+                  color: Colors.black,
+                  child: SafeArea(
+                    bottom: false,
+                    child: ch != null
+                        ? _buildPortraitVideoHeader(context, constraints, ch)
+                        : _buildPortraitIdleBanner(c, constraints),
+                  ),
+                ),
+                if (ch != null) _buildPortraitChannelInfoBar(c, ch),
+                _buildGroupAndSearchBar(c),
+                Expanded(
+                  child: _buildChannelCollection(
+                    c,
+                    bottomPadding: bottomInset,
+                  ),
+                ),
+              ],
             ),
-            if (ch != null) _buildPortraitChannelInfoBar(c, ch),
-            _buildGroupAndSearchBar(c),
-            Expanded(child: _buildChannelCollection(c)),
           ],
         );
       },
@@ -724,36 +780,43 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                 color: Colors.white,
               ),
             ),
-          if (_gestureHudText.isNotEmpty)
-            Center(
-              child: IgnorePointer(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.darkColors.overlay,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(_gestureHudIcon, color: Colors.white, size: 17),
-                      const SizedBox(width: 6),
-                      Text(
-                        _gestureHudText,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
+          Center(
+            child: AnimatedSwitcher(
+              duration: AppMotion.resolve(context, AppMotion.fast),
+              transitionBuilder: AppMotion.fadeScaleTransition,
+              child: _gestureHudText.isNotEmpty
+                  ? IgnorePointer(
+                      key: ValueKey(_gestureHudText),
+                      child: FrostedSurface(
+                        darkVideo: true,
+                        blurSigma: 16,
+                        borderRadius: BorderRadius.circular(16),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(_gestureHudIcon, color: Colors.white, size: 17),
+                            const SizedBox(width: 6),
+                            Text(
+                              _gestureHudText,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
+                    )
+                  : const SizedBox.shrink(
+                      key: ValueKey('portrait_hud_none'),
+                    ),
             ),
+          ),
           if (_pipSupported && !playback.isDemoPlayback)
             Positioned(
               top: 6,
@@ -914,8 +977,8 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
           center: const Alignment(0, -0.35),
           radius: 1.1,
           colors: [
-            c.primary.withValues(alpha: 0.24),
-            c.tertiary.withValues(alpha: 0.08),
+            Color.lerp(const Color(0xFF0C0E14), c.primary, 0.24)!,
+            Color.lerp(const Color(0xFF0C0E14), c.tertiary, 0.08)!,
             const Color(0xFF0C0E14),
           ],
           stops: const [0.0, 0.55, 1.0],
@@ -977,15 +1040,12 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
           const Spacer(),
           // Center frosted hero play card
           if (target != null)
-            Container(
+            FrostedSurface(
+              darkVideo: true,
+              blurSigma: 14,
+              borderRadius: BorderRadius.circular(18),
+              tintColor: Colors.white.withValues(alpha: 0.08),
               padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.14),
-                ),
-              ),
               child: Row(
                 children: [
                   ChannelLogo(
@@ -1171,13 +1231,24 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                       horizontal: 10,
                       vertical: 5,
                     ),
-                    child: Text(
-                      '${src.displayTag} ▾',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: c.onPrimaryContainer,
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          src.displayTag,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.onPrimaryContainer,
+                          ),
+                        ),
+                        const SizedBox(width: 1),
+                        Icon(
+                          Icons.arrow_drop_down_rounded,
+                          size: 15,
+                          color: c.onPrimaryContainer,
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1223,15 +1294,20 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     final app = widget.app;
     final showSearch = _searchExpanded || _searchCtrl.text.isNotEmpty;
 
+    final glass = AppTheme.glassOf(context);
     return Container(
       height: 44,
       decoration: BoxDecoration(
         color: c.surface,
-        border: Border(bottom: BorderSide(color: c.outlineVariant)),
+        border: Border(bottom: BorderSide(color: glass.hairline)),
       ),
-      child: showSearch
-          ? Padding(
-              padding: const EdgeInsets.fromLTRB(12, 5, 6, 5),
+      child: AnimatedSwitcher(
+        duration: AppMotion.resolve(context, AppMotion.fast),
+        switchInCurve: AppMotion.standardCurve,
+        child: showSearch
+            ? Padding(
+                key: const ValueKey('live_search_row'),
+                padding: const EdgeInsets.fromLTRB(12, 5, 6, 5),
               child: Row(
                 children: [
                   Expanded(
@@ -1303,6 +1379,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
               ),
             )
           : Row(
+              key: const ValueKey('live_groups_row'),
               children: [
                 Expanded(
                   child: ListView.separated(
@@ -1319,18 +1396,31 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
-                            Text(
-                              g,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                                color: selected ? c.primary : c.onSurfaceVar,
+                            AnimatedDefaultTextStyle(
+                              duration: AppMotion.resolve(
+                                context,
+                                AppMotion.fast,
                               ),
+                              curve: AppMotion.standardCurve,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelLarge!
+                                  .copyWith(
+                                    fontSize: 13,
+                                    fontWeight: selected
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: selected ? c.primary : c.onSurfaceVar,
+                                  ),
+                              child: Text(g),
                             ),
                             const SizedBox(height: 8),
-                            Container(
+                            AnimatedContainer(
+                              duration: AppMotion.resolve(
+                                context,
+                                AppMotion.standard,
+                              ),
+                              curve: AppMotion.emphasizedCurve,
                               height: 2.5,
                               width: selected ? 20 : 0,
                               decoration: BoxDecoration(
@@ -1382,32 +1472,34 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                 const SizedBox(width: 4),
               ],
             ),
+      ),
     );
   }
 
-  Widget _buildChannelCollection(AppColors c) {
+  Widget _buildChannelCollection(AppColors c, {double bottomPadding = 0}) {
     final app = widget.app;
     final channels = app.filteredChannels;
     final activeId = app.playback.currentChannel?.id;
     final isSearching = _searchCtrl.text.trim().isNotEmpty;
 
+    Widget collection;
     if (channels.isEmpty) {
       final emptyMsg = isSearching
           ? '未找到匹配的频道'
           : app.selectedGroup == '收藏'
               ? '还没有收藏的频道'
               : '当前分组暂无频道';
-      return Center(
+      collection = Center(
+        key: const ValueKey('phone_collection_empty'),
         child: Text(
           emptyMsg,
           style: TextStyle(fontSize: 13, color: c.onSurfaceVar),
         ),
       );
-    }
-
-    if (_gridMode) {
-      return GridView.builder(
-        padding: const EdgeInsets.all(12),
+    } else if (_gridMode) {
+      collection = GridView.builder(
+        key: const ValueKey('phone_collection_grid'),
+        padding: EdgeInsets.fromLTRB(12, 12, 12, 84 + bottomPadding),
         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: 2,
           mainAxisSpacing: 10,
@@ -1421,96 +1513,214 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
           final q = isActive
               ? (app.playback.activeSource?.displayTag ?? '')
               : (ch.primarySource?.displayTag ?? '');
-          return Material(
-            color: isActive ? c.primaryContainer : c.surfaceLow,
-            borderRadius: BorderRadius.circular(16),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(16),
-              onTap: () => unawaited(app.playChannel(ch)),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          return GlassCard(
+            borderRadius: 16,
+            color: isActive ? c.primaryContainer : null,
+            padding: const EdgeInsets.all(12),
+            onTap: () => unawaited(app.playChannel(ch)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
+                    ChannelLogo(
+                      name: ch.name,
+                      logoUrl: ch.logoUrl,
+                      epgIconUrl: app.epgIconFor(ch),
+                      width: 34,
+                      height: 28,
+                    ),
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (q.isNotEmpty)
+                          Text(
+                            q,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: isActive
+                                  ? c.onPrimaryContainer
+                                  : c.primary,
+                            ),
+                          ),
+                        const SizedBox(width: 2),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () => unawaited(app.toggleFavorite(ch)),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(
+                              ch.isFavorite
+                                  ? Icons.star_rounded
+                                  : Icons.star_outline_rounded,
+                              size: 16,
+                              color: ch.isFavorite
+                                  ? c.primary
+                                  : (isActive
+                                      ? c.onPrimaryContainer
+                                          .withValues(alpha: 0.65)
+                                      : c.onSurfaceVar
+                                          .withValues(alpha: 0.6)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      ch.name,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: isActive
+                            ? c.onPrimaryContainer
+                            : c.onSurface,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      app.currentProgramFor(ch)?.title ?? ch.groupTitle,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isActive
+                            ? c.onPrimaryContainer.withValues(alpha: 0.78)
+                            : c.onSurfaceVar,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    } else {
+      collection = ListView.builder(
+        key: const ValueKey('phone_collection_list'),
+        controller: _portraitChannelScrollCtrl,
+        itemExtent: _portraitChannelItemExtent,
+        padding: EdgeInsets.fromLTRB(10, 6, 10, 80 + bottomPadding),
+        itemCount: channels.length,
+        itemBuilder: (context, idx) {
+          final ch = channels[idx];
+          final isActive = ch.id == activeId;
+          final epg = app.currentProgramFor(ch);
+          final q = isActive
+              ? (app.playback.activeSource?.displayTag ?? '')
+              : (ch.primarySource?.displayTag ?? '');
+
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: AnimatedContainer(
+              duration: AppMotion.resolve(context, AppMotion.fast),
+              curve: AppMotion.standardCurve,
+              decoration: BoxDecoration(
+                color: isActive ? c.primaryContainer : Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => unawaited(app.playChannel(ch)),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    child: Row(
                       children: [
                         ChannelLogo(
                           name: ch.name,
                           logoUrl: ch.logoUrl,
                           epgIconUrl: app.epgIconFor(ch),
-                          width: 34,
-                          height: 28,
+                          width: 38,
+                          height: 30,
                         ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (q.isNotEmpty)
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                q,
+                                ch.name,
                                 style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 13.5,
                                   fontWeight: FontWeight.w600,
                                   color: isActive
                                       ? c.onPrimaryContainer
-                                      : c.primary,
+                                      : c.onSurface,
                                 ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                            const SizedBox(width: 2),
-                            InkWell(
-                              borderRadius: BorderRadius.circular(999),
-                              onTap: () => unawaited(app.toggleFavorite(ch)),
-                              child: Padding(
-                                padding: const EdgeInsets.all(2),
-                                child: Icon(
-                                  ch.isFavorite
-                                      ? Icons.star_rounded
-                                      : Icons.star_outline_rounded,
-                                  size: 16,
-                                  color: ch.isFavorite
-                                      ? c.primary
-                                      : (isActive
-                                          ? c.onPrimaryContainer
-                                              .withValues(alpha: 0.65)
-                                          : c.onSurfaceVar
-                                              .withValues(alpha: 0.6)),
+                              const SizedBox(height: 1),
+                              Text(
+                                epg?.title.isNotEmpty == true
+                                    ? epg!.title
+                                    : 'CH ${ch.channelNumber.toString().padLeft(2, '0')} · ${ch.groupTitle}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: isActive
+                                      ? c.onPrimaryContainer
+                                          .withValues(alpha: 0.78)
+                                      : c.onSurfaceVar,
                                 ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
+                            ],
+                          ),
+                        ),
+                        if (q.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Text(
+                            q,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: isActive
+                                  ? c.onPrimaryContainer
+                                  : c.onSurfaceVar,
                             ),
-                          ],
+                          ),
+                        ],
+                        IconButton(
+                          tooltip: ch.isFavorite ? '取消收藏' : '收藏频道',
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          padding: EdgeInsets.zero,
+                          icon: Icon(
+                            ch.isFavorite
+                                ? Icons.star_rounded
+                                : Icons.star_outline_rounded,
+                            size: 18,
+                            color: ch.isFavorite
+                                ? c.primary
+                                : (isActive
+                                    ? c.onPrimaryContainer
+                                        .withValues(alpha: 0.65)
+                                    : c.onSurfaceVar.withValues(alpha: 0.6)),
+                          ),
+                          onPressed: () => unawaited(app.toggleFavorite(ch)),
                         ),
                       ],
                     ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          ch.name,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: isActive
-                                ? c.onPrimaryContainer
-                                : c.onSurface,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          app.currentProgramFor(ch)?.title ?? ch.groupTitle,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: isActive
-                                ? c.onPrimaryContainer.withValues(alpha: 0.78)
-                                : c.onSurfaceVar,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -1519,116 +1729,10 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
       );
     }
 
-    return ListView.builder(
-      controller: _portraitChannelScrollCtrl,
-      itemExtent: _portraitChannelItemExtent,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      itemCount: channels.length,
-      itemBuilder: (context, idx) {
-        final ch = channels[idx];
-        final isActive = ch.id == activeId;
-        final epg = app.currentProgramFor(ch);
-        final q = isActive
-            ? (app.playback.activeSource?.displayTag ?? '')
-            : (ch.primarySource?.displayTag ?? '');
-
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Material(
-            color: isActive ? c.primaryContainer : Colors.transparent,
-            borderRadius: BorderRadius.circular(14),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => unawaited(app.playChannel(ch)),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                child: Row(
-                  children: [
-                    ChannelLogo(
-                      name: ch.name,
-                      logoUrl: ch.logoUrl,
-                      epgIconUrl: app.epgIconFor(ch),
-                      width: 38,
-                      height: 30,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            ch.name,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: isActive
-                                  ? c.onPrimaryContainer
-                                  : c.onSurface,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            epg?.title.isNotEmpty == true
-                                ? epg!.title
-                                : 'CH ${ch.channelNumber.toString().padLeft(2, '0')} · ${ch.groupTitle}',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: isActive
-                                  ? c.onPrimaryContainer.withValues(alpha: 0.78)
-                                  : c.onSurfaceVar,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (q.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      Text(
-                        q,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: isActive
-                              ? c.onPrimaryContainer
-                              : c.onSurfaceVar,
-                        ),
-                      ),
-                    ],
-                    IconButton(
-                      tooltip: ch.isFavorite ? '取消收藏' : '收藏频道',
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(
-                        minWidth: 32,
-                        minHeight: 32,
-                      ),
-                      padding: EdgeInsets.zero,
-                      icon: Icon(
-                        ch.isFavorite
-                            ? Icons.star_rounded
-                            : Icons.star_outline_rounded,
-                        size: 18,
-                        color: ch.isFavorite
-                            ? c.primary
-                            : (isActive
-                                ? c.onPrimaryContainer.withValues(alpha: 0.65)
-                                : c.onSurfaceVar.withValues(alpha: 0.6)),
-                      ),
-                      onPressed: () => unawaited(app.toggleFavorite(ch)),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
+    return AnimatedSwitcher(
+      duration: AppMotion.resolve(context, AppMotion.fast),
+      switchInCurve: AppMotion.standardCurve,
+      child: collection,
     );
   }
 
@@ -1641,77 +1745,121 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     final epg = app.currentProgramFor(activeCh);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-      child: Material(
+      padding: EdgeInsets.fromLTRB(
+        12,
+        4,
+        12,
+        78 + MediaQuery.paddingOf(context).bottom,
+      ),
+      child: FrostedSurface(
         key: const Key('me_mini_player_bar'),
-        color: c.surfaceHigh,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: _switchToLiveTab,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
-            child: Row(
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: isLiveActive ? c.live : c.onSurfaceVar,
-                    shape: BoxShape.circle,
+        isDock: true,
+        blurSigma: 16,
+        borderRadius: BorderRadius.circular(18),
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: c.isDark ? 0.30 : 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: _switchToLiveTab,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              child: Row(
+                children: [
+                  ChannelLogo(
+                    name: activeCh.name,
+                    logoUrl: activeCh.logoUrl,
+                    epgIconUrl: app.epgIconFor(activeCh),
+                    width: 38,
+                    height: 30,
+                    borderRadius: 8,
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${isLiveActive ? "正在播放" : "已暂停"} · ${activeCh.name}',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: c.onSurface,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 6.5,
+                              height: 6.5,
+                              decoration: BoxDecoration(
+                                color: isLiveActive ? c.live : c.onSurfaceVar,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '${isLiveActive ? "正在播放" : "已暂停"} · ${activeCh.name}',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.onSurface,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if (epg != null && epg.title.isNotEmpty)
-                        Text(
-                          epg.title,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: c.onSurfaceVar,
+                        if (epg != null && epg.title.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 1),
+                            child: Text(
+                              epg.title,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: c.onSurfaceVar,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                IconButton(
-                  key: const Key('mini_player_play_pause'),
-                  tooltip: isPlaying ? '暂停' : '播放',
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    isPlaying
-                        ? Icons.pause_rounded
-                        : Icons.play_arrow_rounded,
-                    color: c.onSurface,
-                    size: 22,
+                  IconButton(
+                    key: const Key('mini_player_play_pause'),
+                    tooltip: isPlaying ? '暂停' : '播放',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      isPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      color: c.onSurface,
+                      size: 22,
+                    ),
+                    onPressed: () => unawaited(playback.togglePlayPause()),
                   ),
-                  onPressed: () => unawaited(playback.togglePlayPause()),
-                ),
-                const SizedBox(width: 2),
-                Text(
-                  '回到画面',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: c.primary,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.primaryContainer,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '回到画面',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.onPrimaryContainer,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1723,9 +1871,15 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
     final app = widget.app;
     final active = app.activeSubscription;
     final probe = app.activeServerStatus;
+    final chExists = app.playback.currentChannel != null;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        chExists ? 16 : 84 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Text(
           '我的',
@@ -1736,57 +1890,52 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
           ),
         ),
         const SizedBox(height: 16),
-        Material(
-          color: c.surfaceLow,
-          borderRadius: BorderRadius.circular(18),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.dns_rounded, color: c.primary, size: 20),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        active?.name ?? '尚未配置订阅',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: c.onSurface,
-                        ),
+        GlassCard(
+          borderRadius: 18,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.dns_rounded, color: c.primary, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      active?.name ?? '尚未配置订阅',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: c.onSurface,
                       ),
                     ),
-                    if (active != null && !active.isDemo)
-                      Text(
-                        probe != null && probe.reachable && probe.isReady
-                            ? '在线 ${probe.latencyMs}ms'
-                            : '待检测',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: (probe != null && probe.reachable && probe.isReady)
-                              ? c.online
-                              : c.onSurfaceVar,
-                        ),
+                  ),
+                  if (active != null && !active.isDemo)
+                    Text(
+                      probe != null && probe.reachable && probe.isReady
+                          ? '在线 ${probe.latencyMs}ms'
+                          : '待检测',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: (probe != null && probe.reachable && probe.isReady)
+                            ? c.online
+                            : c.onSurfaceVar,
                       ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '共 ${app.allChannels.length} 个频道 · 收藏 ${app.allChannels.where((e) => e.isFavorite).length} 个',
-                  style: TextStyle(fontSize: 12.5, color: c.onSurfaceVar),
-                ),
-              ],
-            ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '共 ${app.allChannels.length} 个频道 · 收藏 ${app.allChannels.where((e) => e.isFavorite).length} 个',
+                style: TextStyle(fontSize: 12.5, color: c.onSurfaceVar),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 14),
-        Material(
-          color: c.surfaceLow,
-          borderRadius: BorderRadius.circular(18),
-          clipBehavior: Clip.antiAlias,
+        GlassCard(
+          borderRadius: 18,
           child: Column(
             children: [
               ListTile(
@@ -1803,7 +1952,9 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                   color: c.primary,
                 ),
                 title: const Text('外观主题'),
-                subtitle: Text(app.settings.themeModePref.label),
+                subtitle: Text(
+                  '${app.settings.themeModePref.label} · ${app.settings.surfaceMaterial.label}',
+                ),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () {
                   final next = c.isDark
@@ -1820,7 +1971,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
               ListTile(
                 leading: Icon(Icons.settings_rounded, color: c.primary),
                 title: const Text('系统设置'),
-                subtitle: const Text('解码、画质合并、备份导入导出'),
+                subtitle: const Text('解码、材质、画质合并与备份'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: widget.onOpenSettings,
               ),
@@ -1981,6 +2132,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                     _showGestureHud(
                       '亮度 ${(_brightnessLevel * 100).round()}%',
                       Icons.brightness_6_rounded,
+                      progress: (_brightnessLevel - 0.28) / 0.72,
                     );
                   } else {
                     final nextVol =
@@ -1992,6 +2144,7 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                       nextVol <= 0.5
                           ? Icons.volume_off_rounded
                           : Icons.volume_up_rounded,
+                      progress: nextVol / 100.0,
                     );
                   }
                 },
@@ -2005,34 +2158,74 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                   ),
                 ),
 
-              if (_gestureHudText.isNotEmpty)
-                Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.darkColors.overlay,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(_gestureHudIcon, color: Colors.white, size: 20),
-                        const SizedBox(width: 8),
-                        Text(
-                          _gestureHudText,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
+              Center(
+                child: AnimatedSwitcher(
+                  duration: AppMotion.resolve(context, AppMotion.fast),
+                  transitionBuilder: AppMotion.fadeScaleTransition,
+                  child: _gestureHudText.isNotEmpty
+                      ? IgnorePointer(
+                          key: ValueKey('landscape_hud_$_gestureHudText'),
+                          child: FrostedSurface(
+                            darkVideo: true,
+                            blurSigma: 16,
+                            borderRadius: BorderRadius.circular(18),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 12,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _gestureHudIcon,
+                                      color: Colors.white,
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      _gestureHudText,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (_gestureHudProgress != null) ...[
+                                  const SizedBox(height: 8),
+                                  SizedBox(
+                                    width: 132,
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(3),
+                                      child: LinearProgressIndicator(
+                                        value: _gestureHudProgress!,
+                                        minHeight: 4,
+                                        backgroundColor:
+                                            Colors.white.withValues(alpha: 0.22),
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                          AppTheme.darkColors.primary,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('landscape_hud_none'),
                         ),
-                      ],
-                    ),
-                  ),
                 ),
+              ),
 
               // Top & Bottom minimal bars
               if (_landscapeControlsVisible) ...[
@@ -2252,15 +2445,15 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                       bottom: false,
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(0, 14, 18, 0),
-                        child: Container(
+                        child: FrostedSurface(
                           key: const Key('landscape_persistent_clock'),
+                          darkVideo: true,
+                          blurSigma: 12,
+                          borderRadius: BorderRadius.circular(10),
+                          tintColor: Colors.black.withValues(alpha: 0.34),
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.34),
-                            borderRadius: BorderRadius.circular(8),
+                            horizontal: 10,
+                            vertical: 4,
                           ),
                           child: Text(
                             _clockLabel(),
@@ -2284,151 +2477,190 @@ class _PhoneLiveShellState extends State<PhoneLiveShell> {
                 ),
 
               // Right-side quick channel slide-over
-              if (_landscapeDrawerOpen)
-                Positioned(
-                  top: 0,
-                  bottom: 0,
-                  right: 0,
-                  width: 240,
-                  child: Container(
-                    color: AppTheme.darkColors.overlay,
-                    padding: const EdgeInsets.all(12),
-                    child: SafeArea(
-                      left: false,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text(
-                                '快速选台',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              IconButton(
-                                icon: const Icon(
-                                  Icons.close_rounded,
-                                  color: Colors.white70,
-                                  size: 18,
-                                ),
-                                onPressed: () {
-                                  setState(() => _landscapeDrawerOpen = false);
-                                  if (_landscapeControlsVisible) {
-                                    _scheduleControlsHide();
-                                  }
-                                },
-                              ),
-                            ],
+              Positioned(
+                top: 0,
+                bottom: 0,
+                right: 0,
+                width: 248,
+                child: AnimatedSwitcher(
+                  duration: AppMotion.resolve(context, AppMotion.standard),
+                  transitionBuilder: AppMotion.slideFromRightTransition,
+                  child: _landscapeDrawerOpen
+                      ? FrostedSurface(
+                          key: const ValueKey('landscape_channel_drawer'),
+                          darkVideo: true,
+                          borderRadius: const BorderRadius.horizontal(
+                            left: Radius.circular(20),
                           ),
-                          Expanded(
-                            child: ListView.builder(
-                              controller: _landscapeChannelScrollCtrl,
-                              itemExtent: _landscapeChannelItemExtent,
-                              itemCount: app.filteredChannels.length,
-                              itemBuilder: (context, idx) {
-                                final item = app.filteredChannels[idx];
-                                final active = item.id == ch?.id;
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: Material(
-                                    color: active
-                                        ? Colors.white
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(10),
-                                      onTap: () => app.playChannel(item),
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                        ),
-                                        child: Align(
-                                          alignment: Alignment.centerLeft,
-                                          child: Text(
-                                            item.name,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: active
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w500,
-                                              color: active
-                                                  ? Colors.black
-                                                  : Colors.white,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
+                          showBorder: true,
+                          padding: const EdgeInsets.all(12),
+                          child: SafeArea(
+                            left: false,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    const Text(
+                                      '快速选台',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        color: Colors.white70,
+                                        size: 18,
+                                      ),
+                                      onPressed: () {
+                                        setState(
+                                          () => _landscapeDrawerOpen = false,
+                                        );
+                                        if (_landscapeControlsVisible) {
+                                          _scheduleControlsHide();
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                Expanded(
+                                  child: ListView.builder(
+                                    controller: _landscapeChannelScrollCtrl,
+                                    itemExtent: _landscapeChannelItemExtent,
+                                    itemCount: app.filteredChannels.length,
+                                    itemBuilder: (context, idx) {
+                                      final item = app.filteredChannels[idx];
+                                      final active = item.id == ch?.id;
+                                      return Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 4),
+                                        child: Material(
+                                          color: active
+                                              ? Colors.white
+                                              : Colors.transparent,
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          child: InkWell(
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            onTap: () => app.playChannel(item),
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                              ),
+                                              child: Align(
+                                                alignment: Alignment.centerLeft,
+                                                child: Text(
+                                                  item.name,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: active
+                                                        ? FontWeight.w700
+                                                        : FontWeight.w500,
+                                                    color: active
+                                                        ? Colors.black
+                                                        : Colors.white,
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
                                   ),
-                                );
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('landscape_channel_drawer_none'),
+                        ),
+                ),
+              ),
+
+              // Right-side translucent EPG slide-over in landscape fullscreen
+              Positioned(
+                top: 0,
+                bottom: 0,
+                right: 0,
+                width: 304,
+                child: AnimatedSwitcher(
+                  duration: AppMotion.resolve(context, AppMotion.standard),
+                  transitionBuilder: AppMotion.slideFromRightTransition,
+                  child: _landscapeEpgOpen
+                      ? FrostedSurface(
+                          key: const ValueKey('landscape_epg_drawer'),
+                          darkVideo: true,
+                          borderRadius: const BorderRadius.horizontal(
+                            left: Radius.circular(20),
+                          ),
+                          child: SafeArea(
+                            left: false,
+                            child: EpgCatchupDrawer(
+                              controller: app,
+                              isEmbedded: true,
+                              darkOverlay: true,
+                              onConfigureEpg: widget.onOpenSubscriptions,
+                              onClose: () {
+                                setState(() => _landscapeEpgOpen = false);
+                                if (_landscapeControlsVisible) {
+                                  _scheduleControlsHide();
+                                }
                               },
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                  ),
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('landscape_epg_drawer_none'),
+                        ),
                 ),
-
-              // Right-side translucent EPG slide-over in landscape fullscreen
-              if (_landscapeEpgOpen)
-                Positioned(
-                  top: 0,
-                  bottom: 0,
-                  right: 0,
-                  width: 300,
-                  child: Container(
-                    color: AppTheme.darkColors.overlay,
-                    child: SafeArea(
-                      left: false,
-                      child: EpgCatchupDrawer(
-                        controller: app,
-                        isEmbedded: true,
-                        darkOverlay: true,
-                        onConfigureEpg: widget.onOpenSubscriptions,
-                        onClose: () {
-                          setState(() => _landscapeEpgOpen = false);
-                          if (_landscapeControlsVisible) {
-                            _scheduleControlsHide();
-                          }
-                        },
-                      ),
-                    ),
-                  ),
-                ),
+              ),
 
               // Direct resolution/source switcher overlay
-              if (_landscapeQualityOpen)
-                Positioned.fill(
-                  child: QualitySwitcherOverlay(
-                    controller: app,
-                    onSelected: (idx) {
-                      final selected = ch != null &&
-                              idx >= 0 &&
-                              idx < ch.sources.length
-                          ? ch.sources[idx].displayTag
-                          : '';
-                      if (selected.isNotEmpty) {
-                        _showGestureHud(
-                          '已切换画质：$selected',
-                          Icons.high_quality_rounded,
-                        );
-                      }
-                    },
-                    onClose: () {
-                      setState(() => _landscapeQualityOpen = false);
-                      if (_landscapeControlsVisible) {
-                        _scheduleControlsHide();
-                      }
-                    },
-                  ),
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  duration: AppMotion.resolve(context, AppMotion.fast),
+                  transitionBuilder: AppMotion.fadeScaleTransition,
+                  child: _landscapeQualityOpen
+                      ? QualitySwitcherOverlay(
+                          key: const ValueKey('landscape_quality_overlay'),
+                          controller: app,
+                          onSelected: (idx) {
+                            final selected = ch != null &&
+                                    idx >= 0 &&
+                                    idx < ch.sources.length
+                                ? ch.sources[idx].displayTag
+                                : '';
+                            if (selected.isNotEmpty) {
+                              _showGestureHud(
+                                '已切换画质：$selected',
+                                Icons.high_quality_rounded,
+                              );
+                            }
+                          },
+                          onClose: () {
+                            setState(() => _landscapeQualityOpen = false);
+                            if (_landscapeControlsVisible) {
+                              _scheduleControlsHide();
+                            }
+                          },
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('landscape_quality_overlay_none'),
+                        ),
                 ),
+              ),
             ],
           );
         },

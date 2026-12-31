@@ -5,11 +5,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/channel.dart';
 import '../state/app_controller.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 import 'app_brand_logo.dart';
 import 'channel_logo.dart';
 import 'epg_catchup_drawer.dart';
 import 'focusable_card.dart';
+import 'frosted_surface.dart';
 import 'quality_badge.dart';
 import 'quality_switcher_sheet.dart';
 
@@ -388,45 +390,60 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                 ),
 
               // Top-right numeric zap HUD
-              if (_zapDigits.isNotEmpty)
-                Positioned(
-                  top: 62,
-                  right: 28,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 22,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.darkColors.overlay,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Text(
-                      _zapDigits,
-                      style: const TextStyle(
-                        fontSize: 38,
-                        fontFamily: 'monospace',
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                        letterSpacing: 4,
-                      ),
-                    ),
-                  ),
+              Positioned(
+                top: 62,
+                right: 28,
+                child: AnimatedSwitcher(
+                  duration: AppMotion.resolve(context, AppMotion.fast),
+                  transitionBuilder: AppMotion.fadeScaleTransition,
+                  child: _zapDigits.isNotEmpty
+                      ? FrostedSurface(
+                          key: const ValueKey('tv_zap_digits'),
+                          darkVideo: true,
+                          blurSigma: 18,
+                          borderRadius: BorderRadius.circular(18),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 22,
+                            vertical: 10,
+                          ),
+                          child: Text(
+                            _zapDigits,
+                            style: const TextStyle(
+                              fontSize: 38,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                              letterSpacing: 4,
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('tv_zap_digits_none'),
+                        ),
                 ),
+              ),
 
               // Top-center quality / favorite toast
-              if (_toastMessage.isNotEmpty)
-                Positioned(
-                  top: 22,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: LiveToastBanner(
-                      message: _toastMessage,
-                      icon: Icons.high_quality_rounded,
-                    ),
+              Positioned(
+                top: 22,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: AnimatedSwitcher(
+                    duration: AppMotion.resolve(context, AppMotion.fast),
+                    transitionBuilder: AppMotion.fadeScaleTransition,
+                    child: _toastMessage.isNotEmpty
+                        ? LiveToastBanner(
+                            key: ValueKey(_toastMessage),
+                            message: _toastMessage,
+                            icon: Icons.high_quality_rounded,
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey('tv_toast_none'),
+                          ),
                   ),
                 ),
+              ),
 
               if (widget.showBufferingPill)
                 const Center(
@@ -441,17 +458,14 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                   !_epgDrawerOpen &&
                   !_showQualityOverlay)
                 Center(
-                  child: Container(
+                  child: FrostedSurface(
+                    darkVideo: true,
+                    blurSigma: 18,
+                    borderRadius: BorderRadius.circular(24),
+                    tintColor: Colors.white.withValues(alpha: 0.08),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 32,
                       vertical: 26,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.14),
-                      ),
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -492,153 +506,231 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
                 ),
 
               // Minimal bottom-left channel banner (my-tv-0)
-              if (_bannerVisible && !_drawerOpen && !_epgDrawerOpen && ch != null)
-                Positioned(
-                  left: 28,
-                  bottom: 28,
-                  child: Container(
-                    constraints: const BoxConstraints(maxWidth: 540),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 22,
-                      vertical: 16,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.darkColors.overlay,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ChannelLogo(
-                          name: ch.name,
-                          logoUrl: ch.logoUrl,
-                          epgIconUrl: app.epgIconFor(ch),
-                          width: 48,
-                          height: 36,
-                          borderRadius: 9,
-                        ),
-                        const SizedBox(width: 14),
-                        Text(
-                          ch.channelNumber.toString().padLeft(2, '0'),
-                          style: TextStyle(
-                            fontSize: 32,
-                            fontFamily: 'monospace',
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.darkColors.primary,
+              Positioned(
+                left: 28,
+                bottom: 28,
+                child: AnimatedSwitcher(
+                  duration: AppMotion.resolve(context, AppMotion.standard),
+                  transitionBuilder: AppMotion.slideFromBottomTransition,
+                  child: (_bannerVisible &&
+                          !_drawerOpen &&
+                          !_epgDrawerOpen &&
+                          ch != null)
+                      ? FrostedSurface(
+                          key: ValueKey('tv_banner_${ch.id}'),
+                          darkVideo: true,
+                          blurSigma: 20,
+                          borderRadius: BorderRadius.circular(20),
+                          constraints: const BoxConstraints(maxWidth: 540),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 22,
+                            vertical: 16,
                           ),
-                        ),
-                        const SizedBox(width: 16),
-                        Flexible(
+                          shadows: const [
+                            BoxShadow(
+                              color: Colors.black45,
+                              blurRadius: 24,
+                              offset: Offset(0, 8),
+                            ),
+                          ],
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  ChannelLogo(
+                                    name: ch.name,
+                                    logoUrl: ch.logoUrl,
+                                    epgIconUrl: app.epgIconFor(ch),
+                                    width: 48,
+                                    height: 36,
+                                    borderRadius: 9,
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Text(
+                                    ch.channelNumber.toString().padLeft(2, '0'),
+                                    style: TextStyle(
+                                      fontSize: 32,
+                                      fontFamily: 'monospace',
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.darkColors.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 16),
                                   Flexible(
-                                    child: Text(
-                                      ch.name,
-                                      style: const TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  if (src != null && src.displayTag.isNotEmpty)
-                                    QualityBadge(
-                                      label: src.displayTag,
-                                      onDarkVideo: true,
-                                    ),
-                                  if (ch.isFavorite) ...[
-                                    const SizedBox(width: 6),
-                                    Icon(
-                                      Icons.star_rounded,
-                                      size: 16,
-                                      color: AppTheme.darkColors.uhdGold,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (epg != null && epg.title.isNotEmpty) ...[
-                                    Flexible(
-                                      child: Text(
-                                        epg.title,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          color: Colors.white70,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                ch.name,
+                                                style: const TextStyle(
+                                                  fontSize: 18,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Colors.white,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            if (src != null &&
+                                                src.displayTag.isNotEmpty)
+                                              QualityBadge(
+                                                label: src.displayTag,
+                                                onDarkVideo: true,
+                                              ),
+                                            if (ch.isFavorite) ...[
+                                              const SizedBox(width: 6),
+                                              Icon(
+                                                Icons.star_rounded,
+                                                size: 16,
+                                                color:
+                                                    AppTheme.darkColors.uhdGold,
+                                              ),
+                                            ],
+                                          ],
                                         ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
+                                        const SizedBox(height: 4),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (epg != null &&
+                                                epg.title.isNotEmpty) ...[
+                                              Flexible(
+                                                child: Text(
+                                                  epg.title,
+                                                  style: const TextStyle(
+                                                    fontSize: 13,
+                                                    color: Colors.white70,
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                            ],
+                                            StreamTelemetryPill(
+                                              diagnostics: playback
+                                                  .engineState.diagnostics,
+                                              onDarkVideo: true,
+                                            ),
+                                          ],
+                                        ),
+                                      ],
                                     ),
-                                    const SizedBox(width: 10),
-                                  ],
-                                  StreamTelemetryPill(
-                                    diagnostics:
-                                        playback.engineState.diagnostics,
-                                    onDarkVideo: true,
                                   ),
                                 ],
                               ),
+                              if (epg != null) ...[
+                                const SizedBox(height: 10),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(3),
+                                  child: LinearProgressIndicator(
+                                    value: epg.progressAt(
+                                      DateTime.now().toUtc(),
+                                    ),
+                                    minHeight: 3,
+                                    backgroundColor:
+                                        Colors.white.withValues(alpha: 0.16),
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      AppTheme.darkColors.primary,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('tv_banner_none'),
                         ),
-                      ],
-                    ),
-                  ),
                 ),
+              ),
 
               // OK-key dual-pane Expressive TV drawer
-              if (_drawerOpen) _buildDualPaneDrawer(context, ch),
+              Positioned(
+                top: 24,
+                bottom: 24,
+                left: 24,
+                child: AnimatedSwitcher(
+                  duration: AppMotion.resolve(context, AppMotion.standard),
+                  transitionBuilder: AppMotion.slideFromLeftTransition,
+                  child: _drawerOpen
+                      ? KeyedSubtree(
+                          key: const ValueKey('tv_channel_drawer_open'),
+                          child: _buildDualPaneDrawer(context, ch),
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('tv_channel_drawer_none'),
+                        ),
+                ),
+              ),
 
               // Right-side EPG overlay (`E` / `Info` / drawer button)
-              if (_epgDrawerOpen)
-                Positioned(
-                  top: 24,
-                  bottom: 24,
-                  right: 24,
-                  child: Container(
-                    width: 380,
-                    decoration: BoxDecoration(
-                      color: AppTheme.darkColors.overlay,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.12),
-                      ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: EpgCatchupDrawer(
-                      controller: app,
-                      isEmbedded: true,
-                      darkOverlay: true,
-                      onConfigureEpg: widget.onOpenSubscriptions,
-                      onClose: () {
-                        setState(() => _epgDrawerOpen = false);
-                        _focusNode.requestFocus();
-                      },
-                    ),
-                  ),
+              Positioned(
+                top: 24,
+                bottom: 24,
+                right: 24,
+                child: AnimatedSwitcher(
+                  duration: AppMotion.resolve(context, AppMotion.standard),
+                  transitionBuilder: AppMotion.slideFromRightTransition,
+                  child: _epgDrawerOpen
+                      ? FrostedSurface(
+                          key: const ValueKey('tv_epg_drawer_open'),
+                          darkVideo: true,
+                          width: 380,
+                          borderRadius: BorderRadius.circular(24),
+                          shadows: const [
+                            BoxShadow(
+                              color: Colors.black45,
+                              blurRadius: 28,
+                              offset: Offset(-4, 8),
+                            ),
+                          ],
+                          child: EpgCatchupDrawer(
+                            controller: app,
+                            isEmbedded: true,
+                            darkOverlay: true,
+                            onConfigureEpg: widget.onOpenSubscriptions,
+                            onClose: () {
+                              setState(() => _epgDrawerOpen = false);
+                              _focusNode.requestFocus();
+                            },
+                          ),
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('tv_epg_drawer_none'),
+                        ),
                 ),
+              ),
 
-              if (_showQualityOverlay)
-                Positioned.fill(
-                  child: QualitySwitcherOverlay(
-                    controller: app,
-                    onClose: () {
-                      setState(() => _showQualityOverlay = false);
-                      _focusNode.requestFocus();
-                    },
-                  ),
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  duration: AppMotion.resolve(context, AppMotion.fast),
+                  transitionBuilder: AppMotion.fadeScaleTransition,
+                  child: _showQualityOverlay
+                      ? QualitySwitcherOverlay(
+                          key: const ValueKey('tv_quality_overlay'),
+                          controller: app,
+                          onClose: () {
+                            setState(() => _showQualityOverlay = false);
+                            _focusNode.requestFocus();
+                          },
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('tv_quality_overlay_none'),
+                        ),
                 ),
+              ),
             ],
           ),
         ),
@@ -651,19 +743,19 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
     final activeIdx = activeChannel == null
         ? -1
         : app.filteredChannels.indexWhere((c) => c.id == activeChannel.id);
-    return Positioned(
-      top: 24,
-      bottom: 24,
-      left: 24,
-      child: Container(
-        width: 440,
-        decoration: BoxDecoration(
-          color: AppTheme.darkColors.overlay,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+    return FrostedSurface(
+      darkVideo: true,
+      blurSigma: 22,
+      width: 440,
+      borderRadius: BorderRadius.circular(24),
+      shadows: const [
+        BoxShadow(
+          color: Colors.black45,
+          blurRadius: 28,
+          offset: Offset(4, 8),
         ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
+      ],
+      child: Column(
           children: [
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -986,7 +1078,6 @@ class _TvLeanbackShellState extends State<TvLeanbackShell> {
             ),
           ],
         ),
-      ),
     );
   }
 }

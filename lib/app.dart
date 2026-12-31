@@ -35,19 +35,21 @@ class LanTvApp extends StatelessWidget {
           value: playbackController,
         ),
       ],
-      child: Selector<AppController, (AppThemeModePref, AppColorSeed, Color?)>(
+      child: Selector<AppController,
+          (AppThemeModePref, AppColorSeed, Color?, AppSurfaceMaterial)>(
         selector: (_, c) => (
           c.settings.themeModePref,
           c.settings.colorSeed,
           c.dynamicSeedColor,
+          c.settings.surfaceMaterial,
         ),
         builder: (_, themePref, _) {
-          final (modePref, seed, dynamicSeedColor) = themePref;
+          final (modePref, seed, dynamicSeedColor, surfaceMaterial) = themePref;
           return MaterialApp(
             title: 'LanTV',
             debugShowCheckedModeBanner: false,
-            theme: AppTheme.light(seed, dynamicSeedColor),
-            darkTheme: AppTheme.dark(seed, dynamicSeedColor),
+            theme: AppTheme.light(seed, dynamicSeedColor, surfaceMaterial),
+            darkTheme: AppTheme.dark(seed, dynamicSeedColor, surfaceMaterial),
             themeMode: _toThemeMode(modePref),
             builder: (context, child) {
               final isDark = Theme.of(context).brightness == Brightness.dark;

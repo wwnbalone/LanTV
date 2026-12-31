@@ -9,8 +9,10 @@ import '../../core/models/playback_state.dart';
 import '../../core/network/app_update_service.dart';
 import '../../core/regions/region_registry.dart';
 import '../state/app_controller.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_brand_logo.dart';
+import '../widgets/frosted_surface.dart';
 import '../widgets/update_check_dialog.dart';
 
 /// Restrained Material 3 Tonal settings screen supporting Dark & Light themes.
@@ -106,7 +108,12 @@ class SettingsScreen extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 860),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            20,
+            20,
+            40 + MediaQuery.paddingOf(context).bottom,
+          ),
           children: [
             if (!embedded) ...[
               Text(
@@ -139,6 +146,21 @@ class SettingsScreen extends StatelessWidget {
                         selected: s.themeModePref == mode,
                         onTap: () => app.updateSettings(
                           s.copyWith(themeModePref: mode),
+                        ),
+                      ),
+                  ],
+                ),
+                const Divider(),
+                _OptionRow(
+                  title: '界面材质',
+                  subtitle: '悬浮控制栏与抽屉呈现毛玻璃质感；系统开启减弱动效时自动降级为实底',
+                  children: [
+                    for (final mat in AppSurfaceMaterial.values)
+                      _OptionPill(
+                        label: mat.label,
+                        selected: s.surfaceMaterial == mat,
+                        onTap: () => app.updateSettings(
+                          s.copyWith(surfaceMaterial: mat),
                         ),
                       ),
                   ],
@@ -634,11 +656,8 @@ class _SettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = AppTheme.colorsOf(context);
-    return Material(
-      color: c.surfaceLow,
-      borderRadius: BorderRadius.circular(16),
-      clipBehavior: Clip.antiAlias,
+    return GlassCard(
+      borderRadius: 18,
       child: Column(children: children),
     );
   }
@@ -660,33 +679,36 @@ class _OptionRow extends StatelessWidget {
     final c = AppTheme.colorsOf(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 12,
-        runSpacing: 10,
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: c.onSurface,
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 10,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: c.onSurface,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
-              ),
-            ],
-          ),
-          Wrap(spacing: 6, runSpacing: 6, children: children),
-        ],
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(fontSize: 12, color: c.onSurfaceVar),
+                ),
+              ],
+            ),
+            Wrap(spacing: 6, runSpacing: 6, children: children),
+          ],
+        ),
       ),
     );
   }
@@ -708,13 +730,27 @@ class _OptionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
-    return Material(
-      color: selected ? c.primaryContainer : c.surfaceContainer,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
+    final glass = AppTheme.glassOf(context);
+    return AnimatedContainer(
+      duration: AppMotion.resolve(context, AppMotion.fast),
+      curve: AppMotion.standardCurve,
+      decoration: BoxDecoration(
+        color: selected ? c.primaryContainer : c.surfaceContainer,
         borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Padding(
+        border: Border.all(
+          color: selected
+              ? c.primary.withValues(alpha: 0.28)
+              : glass.hairline,
+          width: 0.9,
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -747,6 +783,7 @@ class _OptionPill extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

@@ -14,6 +14,7 @@ import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_brand_logo.dart';
 import '../widgets/desktop_workbench_shell.dart';
+import '../widgets/frosted_surface.dart';
 import '../widgets/phone_live_shell.dart';
 import '../widgets/quality_badge.dart';
 import '../widgets/source_editor_sheet.dart';
@@ -336,12 +337,13 @@ class _DialogHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
+    final glass = AppTheme.glassOf(context);
     return Container(
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: 18),
       decoration: BoxDecoration(
-        color: c.surfaceLow,
-        border: Border(bottom: BorderSide(color: c.outlineVariant)),
+        color: glass.surfaceGlass,
+        border: Border(bottom: BorderSide(color: glass.hairline)),
       ),
       child: Row(
         children: [
@@ -586,14 +588,10 @@ class _WelcomeEmptyScreenState extends State<_WelcomeEmptyScreen> {
       ],
     );
 
-    final discoveryCard = Container(
+    final discoveryCard = GlassCard(
       key: const Key('welcome_lan_discovery_card'),
+      borderRadius: 22,
       padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: c.surfaceLow,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: c.outlineVariant),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -766,73 +764,66 @@ class _WelcomeEmptyScreenState extends State<_WelcomeEmptyScreen> {
       ],
     );
 
-    final demoCard = Material(
-      color: c.surfaceLow,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: app.isSyncing
-            ? null
-            : () => unawaited(app.loadDemoBeijingUnicom()),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-          child: Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: c.online.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  Icons.play_circle_outline_rounded,
-                  color: c.online,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '载入北京联通演示源',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: c.onSurface,
-                      ),
-                    ),
-                    Text(
-                      '离线体验频道列表、多画质与回看模板',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: c.onSurfaceVar,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(
-                Icons.chevron_right_rounded,
-                color: c.onSurfaceVar,
-                size: 20,
-              ),
-            ],
+    final demoCard = GlassCard(
+      borderRadius: 18,
+      onTap: app.isSyncing
+          ? null
+          : () => unawaited(app.loadDemoBeijingUnicom()),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: c.online.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              Icons.play_circle_outline_rounded,
+              color: c.online,
+              size: 20,
+            ),
           ),
-        ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '载入北京联通演示源',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.onSurface,
+                  ),
+                ),
+                Text(
+                  '离线体验频道列表、多画质与回看模板',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: c.onSurfaceVar,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Icon(
+            Icons.chevron_right_rounded,
+            color: c.onSurfaceVar,
+            size: 20,
+          ),
+        ],
       ),
     );
 
     final clipboardBanner = _showClipboardHint
-        ? Container(
+        ? GlassCard(
             key: const Key('welcome_clipboard_hint_banner'),
+            borderRadius: 16,
+            color: c.primaryContainer,
+            showBorder: false,
             padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-            decoration: BoxDecoration(
-              color: c.primaryContainer,
-              borderRadius: BorderRadius.circular(16),
-            ),
             child: Row(
               children: [
                 Icon(
@@ -871,121 +862,125 @@ class _WelcomeEmptyScreenState extends State<_WelcomeEmptyScreen> {
 
     return Scaffold(
       backgroundColor: c.surface,
-      body: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: RadialGradient(
-            center: const Alignment(0, -0.82),
-            radius: 1.05,
-            colors: [
-              c.primary.withValues(alpha: c.isDark ? 0.14 : 0.08),
-              c.surface,
-            ],
+      body: SizedBox.expand(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: const Alignment(0, -0.78),
+              radius: 1.25,
+              colors: [
+                Color.lerp(c.surface, c.primary, c.isDark ? 0.16 : 0.09)!,
+                Color.lerp(c.surface, c.primary, c.isDark ? 0.05 : 0.03)!,
+                c.surface,
+              ],
+              stops: const [0.0, 0.45, 1.0],
+            ),
           ),
-        ),
-        child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final isWide = constraints.maxWidth >= 780;
-              return SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  isWide ? 36 : 18,
-                  12,
-                  isWide ? 36 : 18,
-                  24,
-                ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: isWide ? 820 : 480),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        topBar,
-                        if (app.isSyncing) ...[
-                          const SizedBox(height: 12),
-                          const LinearProgressIndicator(),
-                          if (app.syncStatus.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              app.syncStatus,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: c.onSurfaceVar,
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 780;
+                return SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    isWide ? 36 : 18,
+                    12,
+                    isWide ? 36 : 18,
+                    24,
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: isWide ? 820 : 480),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          topBar,
+                          if (app.isSyncing) ...[
+                            const SizedBox(height: 12),
+                            const LinearProgressIndicator(),
+                            if (app.syncStatus.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                app.syncStatus,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: c.onSurfaceVar,
+                                ),
+                                textAlign: TextAlign.center,
                               ),
-                              textAlign: TextAlign.center,
+                            ],
+                          ],
+                          if (app.errorBanner.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.live.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                app.errorBanner,
+                                style: TextStyle(fontSize: 12.5, color: c.live),
+                                textAlign: TextAlign.center,
+                              ),
                             ),
                           ],
-                        ],
-                        if (app.errorBanner.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: c.live.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              app.errorBanner,
-                              style: TextStyle(fontSize: 12.5, color: c.live),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ],
-                        SizedBox(height: isWide ? 48 : 26),
-                        if (isWide)
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Expanded(
-                                flex: 5,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(right: 28),
+                          SizedBox(height: isWide ? 64 : 26),
+                          if (isWide)
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  flex: 5,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(right: 28),
+                                    child: Column(
+                                      children: [
+                                        hero,
+                                        const SizedBox(height: 18),
+                                        demoCard,
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  flex: 6,
                                   child: Column(
                                     children: [
-                                      hero,
-                                      const SizedBox(height: 18),
-                                      demoCard,
+                                      if (clipboardBanner != null) ...[
+                                        clipboardBanner,
+                                        const SizedBox(height: 12),
+                                      ],
+                                      discoveryCard,
+                                      const SizedBox(height: 12),
+                                      quickActions,
                                     ],
                                   ),
                                 ),
-                              ),
-                              Expanded(
-                                flex: 6,
-                                child: Column(
-                                  children: [
-                                    if (clipboardBanner != null) ...[
-                                      clipboardBanner,
-                                      const SizedBox(height: 12),
-                                    ],
-                                    discoveryCard,
-                                    const SizedBox(height: 12),
-                                    quickActions,
-                                  ],
-                                ),
-                              ),
+                              ],
+                            )
+                          else ...[
+                            hero,
+                            const SizedBox(height: 20),
+                            if (clipboardBanner != null) ...[
+                              clipboardBanner,
+                              const SizedBox(height: 12),
                             ],
-                          )
-                        else ...[
-                          hero,
-                          const SizedBox(height: 20),
-                          if (clipboardBanner != null) ...[
-                            clipboardBanner,
-                            const SizedBox(height: 12),
+                            discoveryCard,
+                            const SizedBox(height: 10),
+                            quickActions,
+                            const SizedBox(height: 10),
+                            demoCard,
                           ],
-                          discoveryCard,
-                          const SizedBox(height: 10),
-                          quickActions,
-                          const SizedBox(height: 10),
-                          demoCard,
                         ],
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -1010,46 +1005,36 @@ class _WelcomeActionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppTheme.colorsOf(context);
-    return Material(
-      color: c.surfaceLow,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: c.outlineVariant),
+    return GlassCard(
+      borderRadius: 18,
+      onTap: onTap,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 22, color: c.primary),
+          const SizedBox(height: 8),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: c.onSurface,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(icon, size: 22, color: c.primary),
-              const SizedBox(height: 8),
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: c.onSurface,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: c.onSurfaceVar,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: c.onSurfaceVar,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1089,15 +1074,12 @@ class _DemoVideoPlaceholder extends StatelessWidget {
               ),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 620),
-                child: Container(
+                child: FrostedSurface(
+                  darkVideo: true,
+                  blurSigma: 18,
+                  borderRadius: BorderRadius.circular(20),
+                  tintColor: Colors.black.withValues(alpha: 0.42),
                   padding: EdgeInsets.all(isCompact ? 14 : 22),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.42),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.12),
-                    ),
-                  ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
