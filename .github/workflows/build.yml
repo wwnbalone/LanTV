@@ -127,23 +127,20 @@ jobs:
             --notes "$(cat <<'EOF'
           ## LanTV — 跨平台局域网 IPTV 播放器
 
-          本次 **v1.8.0** 引入零新依赖的柔和毛玻璃材质体系与全端统一丝滑动效，并完成 Android 15 模拟器与桌面 1280×720 全流程实拍验收与细节打磨。
+          本次 **v1.8.1** 修复了 Windows 端 `libmpv` 反交错参数兼容问题、加固了播放器错误日志过滤与防误切源机制，并修复了流打开失败后缓冲指示器持续转圈的问题。
 
           ### 更新亮点
 
-          - **柔和毛玻璃材质体系（零新依赖）**
-            - 新增 `AppGlassTokens` 主题扩展、`FrostedSurface`（悬浮 chrome 实时模糊 + 顶部受光高光与细描边）及 `GlassCard`（普通列表/网格/设置/欢迎页卡片零实时模糊），严格控制实时模糊预算
-            - 系统设置页新增 **「界面材质」** 选项（`柔和毛玻璃` / `纯净实底`，默认柔和毛玻璃，旧配置自动平滑回退）；选择实底或系统开启减弱动效时自动跳过 `BackdropFilter` 降级为高对比度纯净实底
-          - **全端丝滑动效升级**
-            - 新增统一 `AppMotion` 动效 Token 与减弱动效解析，以及 `fadeScale` / `slideFromRight` / `slideFromLeft` / `slideFromBottom` 四套平滑过渡
-            - **桌面端**：毛玻璃顶栏/停靠控制栏与 `Ctrl+K` 键帽、侧栏滑入滑出与 `频道 | 节目单` 滑动药丸 `SlidingPillSegment`、频道内联多画质 `AnimatedSize` 平滑展开、全屏毛玻璃悬浮胶囊与右侧抽屉、毛玻璃 `Ctrl+K` 命令面板（含底部快捷键提示）与画质弹窗
-            - **手机端**：启用 `extendBody: true` 穿透滚动 + 底部毛玻璃 `NavigationBar` Dock、页签/搜索/列表与网格平滑切换、动画分组下划线指示条、带台标缩略图的毛玻璃迷你播放条、横屏手势亮度/音量实时进度毛玻璃 HUD 及右侧毛玻璃快速选台/EPG 抽屉、常驻毛玻璃时钟
-            - **TV 端**：毛玻璃频道横幅新增当前节目进度条，左侧双栏选台抽屉、右侧 EPG 浮层、数字换台 HUD 与 Toast 统一升级滑入/缩放动效
-          - **双端视觉与交互细节打磨**
-            - 将欢迎页、桌面空舞台与手机待机横幅 3 处 `RadialGradient` 改为全不透明 `Color.lerp` 色标并撑满视口，消除渐变暗心/光环与底部裁切
-            - `ChannelLogo` 台标背景升级为深色圆角徽章底（`#1F222A` + 极细描边），解决白色 CCTV 台标在浅/白底上几乎不可见的问题
-            - 修复画质切换弹窗缺少 `Material` 祖先导致的黄色双下划线，修复设置页 `_OptionRow` 对齐并补齐嵌入式 EPG 与设置列表的底部安全区留白
-            - 修复 `SlidingPillSegment` 与分组动画标签的字体回退继承，桌面停靠栏画质胶囊箭头升级为矢量图标，并优化手机「我的」页系统设置副标题换行
+          - **Windows 端 `libmpv` 反交错兼容修复**
+            - 自动探测 `option-info/deinterlace/type` 与 `choices`，在仅支持 `yes/no` 的 Flag 型 `libmpv` 上不再发送非法 `deinterlace=auto`
+            - 改为在 `auto` 模式下按 `video-frame-info/interlaced` 动态启停反交错（切台前重置为 `no`），彻底消除顶部误报 `Invalid parameter for deinterlace flag: auto`
+          - **播放器错误日志过滤与防误切源加固**
+            - 屏蔽 `Invalid parameter for`、`Error parsing option`、`Property not found` 等 mpv 配置类日志，避免掩盖真实断流原因或触发误自动换线
+            - 补齐 `openStream` 期间对 `tcp:` / `Connection refused` / `timeout` / `unreachable` 等网络错误的捕获
+          - **错误态缓冲提示修复与中文排查优化**
+            - 流打开失败或触发致命错误时立即清除 `isBuffering` 并隐藏全端（桌面/手机/TV/PiP）“正在缓冲直播流…”转圈
+            - 视频恢复解码（拿到有效分辨率或播放推进）后自动清除陈旧错误横幅
+            - 补充网络不可达与无法打开直播流的中文错误提示
 
           ### 下载说明
 
