@@ -50,6 +50,9 @@ class MediaKitPlayerEngine implements PlayerEngine {
   bool _inPlayerOpen = false;
   String? _pendingOpenError;
   bool _disposed = false;
+  bool? _supportsDeinterlaceAuto;
+  DeinterlaceMode _currentDeinterlaceMode = DeinterlaceMode.auto;
+  String? _lastAppliedDeinterlaceValue;
 
   @override
   Stream<EngineState> get stateStream => _controller.stream;
@@ -61,6 +64,94 @@ class MediaKitPlayerEngine implements PlayerEngine {
     if (_disposed) return;
     _state = next;
     _controller.add(next);
+  }
+
+  @visibleForTesting
+  static bool parseDeinterlaceAutoSupport({
+    required String optionType,
+    required String optionChoices,
+  }) {
+    if (optionType.trim().toLowerCase() == 'flag') return false;
+    return optionChoices.toLowerCase().contains('auto');
+  }
+
+  @visibleForTesting
+  static String resolveDeinterlacePropertyValue({
+    required DeinterlaceMode mode,
+    required bool supportsAuto,
+    bool? isInterlacedFrame,
+  }) {
+    return switch (mode) {
+      DeinterlaceMode.yes => 'yes',
+      DeinterlaceMode.no => 'no',
+      DeinterlaceMode.auto =>
+        supportsAuto ? 'auto' : (isInterlacedFrame == true ? 'yes' : 'no'),
+    };
+  }
+
+  @visibleForTesting
+  static bool isNonFatalConfigError(String text) {
+    final lower = text.toLowerCase();
+    const configTokens = [
+      'invalid parameter for',
+      'error parsing option',
+      'error setting option',
+      'unknown option',
+      'option not found',
+      'property not found',
+      'error setting property',
+      "can't set property",
+      "can't find option",
+    ];
+    for (final token in configTokens) {
+      if (lower.contains(token)) return true;
+    }
+    return false;
+  }
+
+  @visibleForTesting
+  static bool isFatalPlayerLog({
+    required String prefix,
+    required String level,
+    required String text,
+  }) {
+    final normLevel = level.trim().toLowerCase();
+    if (normLevel != 'error' && normLevel != 'fatal') return false;
+    final normText = text.trim();
+    if (normText.isEmpty) return false;
+    if (isNonFatalConfigError(normText)) return false;
+    final normPrefix = prefix.trim();
+    return normPrefix == 'file' ||
+        normPrefix == 'stream' ||
+        normPrefix == 'cplayer' ||
+        (normPrefix == 'ffmpeg' && _isFatalFfmpegError(normText));
+  }
+
+  @visibleForTesting
+  static bool isMatchingOpenError(
+    String text, {
+    required String activeUrl,
+  }) {
+    if (activeUrl.isNotEmpty && text.contains(activeUrl)) return true;
+    final lower = text.toLowerCase();
+    if (lower.startsWith('tcp:')) return true;
+    const matchTokens = [
+      'failed to open',
+      'unable to open',
+      'http error',
+      'server returned',
+      'connection refused',
+      'refused',
+      'timed out',
+      'timeout',
+      'unreachable',
+      'no route',
+      'could not resolve',
+    ];
+    for (final token in matchTokens) {
+      if (lower.contains(token)) return true;
+    }
+    return false;
   }
 
   static bool _isFatalFfmpegError(String text) {
@@ -77,6 +168,10 @@ class MediaKitPlayerEngine implements PlayerEngine {
       'unable to open',
       'end of file',
       'broken pipe',
+      'unreachable',
+      'no route',
+      'could not resolve',
+      'name or service not known',
     ];
     for (final token in fatalTokens) {
       if (lower.contains(token)) return true;
@@ -92,7 +187,13 @@ class MediaKitPlayerEngine implements PlayerEngine {
       _emit(_state.copyWith(isBuffering: buffering));
     }));
     _subs.add(_player.stream.position.listen((pos) {
-      _emit(_state.copyWith(position: pos));
+      if (pos > Duration.zero &&
+          _state.isPlaying &&
+          _state.errorMessage.isNotEmpty) {
+        _emit(_state.copyWith(position: pos, errorMessage: ''));
+      } else {
+        _emit(_state.copyWith(position: pos));
+      }
     }));
     _subs.add(_player.stream.duration.listen((dur) {
       _emit(_state.copyWith(duration: dur));
@@ -101,34 +202,23 @@ class MediaKitPlayerEngine implements PlayerEngine {
       _emit(_state.copyWith(volume: vol));
     }));
     // Use structured logs instead of stream.error so non-fatal vd/ad decoder
-    // messages (mid-GOP join, hwdec fallback, audio resync) and old-stream
-    // teardown logs during openStream() never trigger false auto-failovers.
+    // messages (mid-GOP join, hwdec fallback, audio resync), option parsing
+    // errors, and old-stream teardown logs during openStream() never trigger
+    // false auto-failovers.
     _subs.add(_player.stream.log.listen((log) {
       final level = log.level.trim();
-      if (level != 'error' && level != 'fatal') return;
       final text = log.text.trim();
-      if (text.isEmpty) return;
       final prefix = log.prefix.trim();
-      final isFatalPrefix = prefix == 'file' ||
-          prefix == 'stream' ||
-          prefix == 'cplayer' ||
-          (prefix == 'ffmpeg' && _isFatalFfmpegError(text));
-      if (!isFatalPrefix) return;
+      if (!isFatalPlayerLog(prefix: prefix, level: level, text: text)) return;
       if (_isOpeningStream) {
-        if (_inPlayerOpen) {
-          final lower = text.toLowerCase();
-          final matchesActive = (_activeUrl.isNotEmpty && text.contains(_activeUrl)) ||
-              lower.contains('failed to open') ||
-              lower.contains('http error') ||
-              lower.contains('server returned');
-          if (matchesActive) {
-            _pendingOpenError = text;
-          }
+        if (_inPlayerOpen && isMatchingOpenError(text, activeUrl: _activeUrl)) {
+          _pendingOpenError = text;
         }
         return;
       }
       _emit(
         _state.copyWith(
+          isBuffering: false,
           errorMessage: text,
           diagnostics: PlaybackDiagnostics(
             videoCodec: _state.diagnostics.videoCodec,
@@ -161,13 +251,19 @@ class MediaKitPlayerEngine implements PlayerEngine {
       _emit(_state.copyWith(selectedAudioTrackId: track.audio.id));
     }));
     _subs.add(_player.stream.videoParams.listen((vp) {
+      final nextWidth = vp.w ?? _state.diagnostics.width;
+      final nextHeight = vp.h ?? _state.diagnostics.height;
+      final hasDecodedSize = (vp.w ?? 0) > 0 && (vp.h ?? 0) > 0;
       _emit(
         _state.copyWith(
+          errorMessage: (hasDecodedSize && _state.errorMessage.isNotEmpty)
+              ? ''
+              : _state.errorMessage,
           diagnostics: PlaybackDiagnostics(
             videoCodec: _state.diagnostics.videoCodec,
             audioCodec: _state.diagnostics.audioCodec,
-            width: vp.w ?? _state.diagnostics.width,
-            height: vp.h ?? _state.diagnostics.height,
+            width: nextWidth,
+            height: nextHeight,
             fps: _state.diagnostics.fps,
             hwdecCurrent: _state.diagnostics.hwdecCurrent,
             bitrateKbps: _state.diagnostics.bitrateKbps,
@@ -207,6 +303,64 @@ class MediaKitPlayerEngine implements PlayerEngine {
     }
   }
 
+  Future<bool> _detectDeinterlaceAutoSupport() async {
+    final cached = _supportsDeinterlaceAuto;
+    if (cached != null) return cached;
+    final platform = _player.platform;
+    if (platform is! NativePlayer) {
+      _supportsDeinterlaceAuto = false;
+      return false;
+    }
+    try {
+      final optionType = await platform.getProperty('option-info/deinterlace/type');
+      final optionChoices =
+          await platform.getProperty('option-info/deinterlace/choices');
+      final supported = parseDeinterlaceAutoSupport(
+        optionType: optionType,
+        optionChoices: optionChoices,
+      );
+      _supportsDeinterlaceAuto = supported;
+      return supported;
+    } catch (_) {
+      _supportsDeinterlaceAuto = false;
+      return false;
+    }
+  }
+
+  Future<void> _applyDeinterlace({bool? isInterlacedFrame}) async {
+    final supportsAuto = _supportsDeinterlaceAuto ?? false;
+    final target = resolveDeinterlacePropertyValue(
+      mode: _currentDeinterlaceMode,
+      supportsAuto: supportsAuto,
+      isInterlacedFrame: isInterlacedFrame,
+    );
+    if (target == _lastAppliedDeinterlaceValue) return;
+    _lastAppliedDeinterlaceValue = target;
+    await _setMpvProperty('deinterlace', target);
+  }
+
+  Future<void> _syncDynamicAutoDeinterlace() async {
+    if (_currentDeinterlaceMode != DeinterlaceMode.auto ||
+        _supportsDeinterlaceAuto != false) {
+      return;
+    }
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      final raw = (await platform.getProperty('video-frame-info/interlaced'))
+          .trim()
+          .toLowerCase();
+      final bool? isInterlaced = switch (raw) {
+        'yes' || 'true' || '1' => true,
+        'no' || 'false' || '0' => false,
+        _ => null,
+      };
+      if (isInterlaced != null) {
+        await _applyDeinterlace(isInterlacedFrame: isInterlaced);
+      }
+    } catch (_) {}
+  }
+
   @override
   Future<void> applySettings(
     AppSettings settings, {
@@ -218,11 +372,22 @@ class MediaKitPlayerEngine implements PlayerEngine {
       await _videoController.platform.future;
     } catch (_) {}
 
+    _currentDeinterlaceMode = settings.deinterlaceMode;
     final sig =
         '${mode.name}|${settings.hwdecMode.name}|${settings.deinterlaceMode.name}|${settings.cacheProfile.name}|${settings.autoReconnect}';
     if (sig != _appliedSettingsSig) {
       await _setMpvProperty('hwdec', settings.hwdecMode.mpvValue);
-      await _setMpvProperty('deinterlace', settings.deinterlaceMode.name);
+      await _detectDeinterlaceAutoSupport();
+      if (_currentDeinterlaceMode == DeinterlaceMode.auto &&
+          _supportsDeinterlaceAuto == false &&
+          _activeUrl.isNotEmpty) {
+        if (_lastAppliedDeinterlaceValue == null) {
+          await _applyDeinterlace(isInterlacedFrame: false);
+        }
+        await _syncDynamicAutoDeinterlace();
+      } else {
+        await _applyDeinterlace();
+      }
       await _setMpvProperty('cache', 'yes');
       // 4K HEVC HDR/SDR MPEG-TS streams can have 5-11MB GOP/SPS intervals;
       // FFmpeg stops probing immediately once stream parameters are found,
@@ -316,6 +481,10 @@ class MediaKitPlayerEngine implements PlayerEngine {
     try {
       await applySettings(settings, mode: mode);
       if (gen != _streamGeneration || _disposed) return;
+      if (_currentDeinterlaceMode == DeinterlaceMode.auto &&
+          _supportsDeinterlaceAuto == false) {
+        await _applyDeinterlace(isInterlacedFrame: false);
+      }
       _inPlayerOpen = true;
       await _player.open(
         Media(
@@ -342,6 +511,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
             }
             _emit(
               _state.copyWith(
+                isBuffering: false,
                 errorMessage: pending,
                 diagnostics: PlaybackDiagnostics(
                   videoCodec: _state.diagnostics.videoCodec,
@@ -366,6 +536,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
     try {
+      await _syncDynamicAutoDeinterlace();
       final vcodec = await platform.getProperty('video-codec');
       final acodec = await platform.getProperty('audio-codec');
       final hwdec = await platform.getProperty('hwdec-current');
@@ -401,7 +572,12 @@ class MediaKitPlayerEngine implements PlayerEngine {
   Future<void> togglePlayPause() => _player.playOrPause();
 
   @override
-  Future<void> stop() => _player.stop();
+  Future<void> stop() async {
+    _metaTimerFast?.cancel();
+    _metaTimerLate?.cancel();
+    await _player.stop();
+    _emit(_state.copyWith(isPlaying: false, isBuffering: false));
+  }
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);

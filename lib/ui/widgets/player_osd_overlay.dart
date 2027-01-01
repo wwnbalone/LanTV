@@ -31,6 +31,15 @@ String friendlyPlaybackError(String raw) {
   if (lower.contains('refused')) {
     return '连接被拒绝，请确认 IPTV Manager / rtp2httpd 服务正在运行';
   }
+  if (lower.contains('unreachable') ||
+      lower.contains('no route') ||
+      lower.contains('could not resolve') ||
+      lower.contains('name or service not known')) {
+    return '无法连接到播放服务器，请检查局域网连接与网关地址';
+  }
+  if (lower.contains('failed to open') || lower.contains('unable to open')) {
+    return '无法打开直播流，请检查转发服务端口或尝试切换线路';
+  }
   return raw;
 }
 

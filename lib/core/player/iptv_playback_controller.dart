@@ -159,6 +159,13 @@ class IptvPlaybackController extends ChangeNotifier {
       'decode_slice_header',
       'co located pocs',
       'no frame',
+      'invalid parameter for',
+      'error parsing option',
+      'error setting option',
+      'option not found',
+      'unknown option',
+      'property not found',
+      'error setting property',
     ];
     for (final token in nonFatalDecoderTokens) {
       if (lower.contains(token)) return false;

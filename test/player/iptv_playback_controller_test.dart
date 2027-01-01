@@ -249,6 +249,7 @@ void main() {
       'Error while decoding frame',
       'Invalid data found when processing input',
       'Hardware decoding failed, falling back',
+      'Invalid parameter for deinterlace flag: auto',
     ]) {
       engine.emitState(EngineState(errorMessage: msg));
       await Future<void>.delayed(Duration.zero);

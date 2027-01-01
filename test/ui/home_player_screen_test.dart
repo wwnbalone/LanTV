@@ -21,8 +21,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _StubEngine implements PlayerEngine {
   final _ctrl = StreamController<EngineState>.broadcast();
+  EngineState _state = const EngineState();
+
+  void emitState(EngineState next) {
+    _state = next;
+    _ctrl.add(next);
+  }
+
   @override
-  EngineState get currentState => const EngineState();
+  EngineState get currentState => _state;
   @override
   Stream<EngineState> get stateStream => _ctrl.stream;
   @override
@@ -1358,5 +1365,91 @@ void main() {
 
     await Future<void>.delayed(const Duration(milliseconds: 220));
     expect(appController.currentProgramFor(ch), isNull);
+  });
+
+  testWidgets(
+      'desktop buffering pill hides immediately when fatal error arrives even if isBuffering stays true',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final db = await AppDatabase.openInMemory();
+    final stubEngine = _StubEngine();
+    final playback = IptvPlaybackController(
+      engine: stubEngine,
+      enableWakelock: false,
+    );
+    final appController = AppController(
+      db: db,
+      subscriptionRepo: SubscriptionRepository(db: db),
+      settingsRepo: SettingsRepository(prefs),
+      playback: playback,
+      autoDetectPlatformTv: false,
+    );
+    addTearDown(() async {
+      appController.dispose();
+      await db.close();
+      playback.dispose();
+      await stubEngine.dispose();
+    });
+
+    final subId = await appController.subscriptionRepo.save(
+      const Subscription(
+        name: 'LAN Sub',
+        url: 'http://192.168.2.1:5002/playlist.m3u',
+        isActive: true,
+        isDemo: false,
+      ),
+    );
+    await appController.db.replaceChannels(
+      subscriptionId: subId,
+      channels: [
+        Channel(
+          subscriptionId: subId,
+          channelNumber: 1,
+          name: 'CCTV-6电影',
+          groupTitle: '央视',
+          sources: const [
+            ChannelSource(url: 'http://192.168.2.1:5000/live/1.ts'),
+          ],
+        ),
+      ],
+    );
+    await appController.reloadSubscriptions();
+    await appController.playChannel(appController.allChannels.first);
+
+    await tester.pumpWidget(
+      LanTvApp(
+        appController: appController,
+        playbackController: appController.playback,
+      ),
+    );
+    await tester.pump();
+
+    // Emit buffering state and wait past the 350ms anti-flicker delay.
+    // Use bounded pump() because CircularProgressIndicator animates continuously.
+    stubEngine.emitState(const EngineState(isBuffering: true));
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('正在缓冲直播流…'), findsOneWidget);
+
+    // Emit fatal error while keeping isBuffering: true.
+    stubEngine.emitState(
+      const EngineState(
+        isBuffering: true,
+        errorMessage:
+            'tcp: Connection to tcp://192.168.2.1:5000 failed: Connection refused',
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('正在缓冲直播流…'), findsNothing);
+    expect(
+      find.text('连接被拒绝，请确认 IPTV Manager / rtp2httpd 服务正在运行'),
+      findsOneWidget,
+    );
   });
 }

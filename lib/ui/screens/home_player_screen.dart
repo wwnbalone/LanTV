@@ -113,6 +113,12 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
     }
   }
 
+  bool _shouldShowBuffering(IptvPlaybackController playback) {
+    return playback.engineState.isBuffering &&
+        !playback.isDemoPlayback &&
+        playback.engineState.errorMessage.isEmpty;
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -121,9 +127,7 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
       _attachedPlayback?.removeListener(_onPlaybackChanged);
       _attachedPlayback = playback;
       _attachedPlayback?.addListener(_onPlaybackChanged);
-      _syncBuffering(
-        playback.engineState.isBuffering && !playback.isDemoPlayback,
-      );
+      _syncBuffering(_shouldShowBuffering(playback));
     }
   }
 
@@ -140,9 +144,7 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
   void _onPlaybackChanged() {
     final playback = _attachedPlayback;
     if (!mounted || playback == null) return;
-    _syncBuffering(
-      playback.engineState.isBuffering && !playback.isDemoPlayback,
-    );
+    _syncBuffering(_shouldShowBuffering(playback));
   }
 
   void _syncBuffering(bool isBuffering) {
@@ -150,9 +152,8 @@ class _HomePlayerScreenState extends State<HomePlayerScreen> {
       if (!_showBufferingPill &&
           (_bufferDelayTimer == null || !_bufferDelayTimer!.isActive)) {
         _bufferDelayTimer = Timer(const Duration(milliseconds: 350), () {
-          if (mounted &&
-              (_attachedPlayback?.engineState.isBuffering ?? false) &&
-              !(_attachedPlayback?.isDemoPlayback ?? false)) {
+          final playback = _attachedPlayback;
+          if (mounted && playback != null && _shouldShowBuffering(playback)) {
             setState(() => _showBufferingPill = true);
           }
         });
